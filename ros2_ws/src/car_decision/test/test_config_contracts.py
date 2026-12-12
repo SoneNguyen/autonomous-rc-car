@@ -53,7 +53,7 @@ def test_camera_cannot_trigger_avoid_or_stop_alone():
 
 
 def test_decision_thresholds_have_units_and_provenance():
-    config = _yaml(CONFIG / "decision.yaml")
+    config = _yaml(CONFIG / "development/decision.yaml")
     assert set(config["camera"]["hsv_classes"]) == {"barrier", "post", "gate"}
     assert config["vehicle_profile"]["sha256"]
     clearance = config["thresholds"]["class_clearance_vehicle_width_multiple"]
@@ -95,7 +95,7 @@ def _scenario():
         "scenario_id": "S5",
         "seed": 151007,
         "run_purpose": "diagnostic",
-        "world_path": "simulation/worlds/obstacle_condensed.sdf",
+        "world_path": "simulation/worlds/lane_circuit.sdf",
         "lighting_profile": "world_default",
         "vehicle_preset": "rc_vehicle_reference",
         "entry_speed_mps": _measurement(0.5, "m/s"),
@@ -136,7 +136,7 @@ def _scenario():
         "expected_behavior_sequence": ["FOLLOW_ROUTE", "STOP"],
         "expected_trigger_components": ["lidar", "contact"],
         "contact_rule": "contact_expected_and_latched",
-        "setup_sheet": "docs/implementation.md#setup-s5",
+        "setup_sheet": "README.md#indoor-lane-circuit",
     }
 
 
@@ -191,7 +191,7 @@ def _run_report():
             "gazebo_version": "10.5.0",
             "profile_sha256": SHA,
             "scenario_sha256": SHA,
-            "decision_config_path": "ros2_ws/src/car_bringup/config/obstacle_course/decision.yaml",
+            "decision_config_path": "ros2_ws/src/car_bringup/config/obstacle_course/development/decision.yaml",
             "decision_config_sha256": SHA,
             "trigger_matrix_sha256": SHA,
             "world_sha256": SHA,
@@ -278,14 +278,14 @@ def test_all_nine_json_schemas_are_valid_and_have_examples():
         schema = __import__("json").loads(schema_path.read_text(encoding="utf-8"))
         Draft202012Validator.check_schema(schema)
 
-    validate_instance("decision-config.schema.json", _yaml(CONFIG / "decision.yaml"))
+    validate_instance("decision-config.schema.json", _yaml(CONFIG / "development/decision.yaml"))
     validate_instance("trigger-matrix.schema.json", _yaml(CONFIG / "trigger_matrix.yaml"))
     validate_instance("component-evidence.schema.json", _valid_imu_evidence())
     validate_instance("decision-event.schema.json", _decision_event())
     validate_instance("fault-event.schema.json", _fault_event())
     validate_instance("frozen-inputs.schema.json", {
         "schema_version": "1.0", "manifest_id": RUN_ID, "created_utc": "2026-11-01T00:00:00Z",
-        "inputs": [{"path": "simulation/worlds/obstacle_condensed.sdf", "sha256": SHA}], "root_sha256": ROOT_SHA,
+        "inputs": [{"path": "simulation/worlds/lane_circuit.sdf", "sha256": SHA}], "root_sha256": ROOT_SHA,
     })
     validate_instance("planner-intent.schema.json", _planner_intent())
     validate_scenario_semantics(_scenario())

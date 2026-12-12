@@ -9,6 +9,17 @@
   <buildtool_depend>ament_cmake</buildtool_depend>
   <buildtool_depend>ament_cmake_python</buildtool_depend>
 
+  <depend>rclcpp</depend>
+  <depend>std_msgs</depend>
+  <depend>sensor_msgs</depend>
+  <depend>gz_transport_vendor</depend>
+  <depend>gz_msgs_vendor</depend>
+  <depend>gz_gui_vendor</depend>
+  <depend>gz_rendering_vendor</depend>
+  <depend>gz_plugin_vendor</depend>
+  <build_depend>qtbase5-dev</build_depend>
+  <build_depend>qtdeclarative5-dev</build_depend>
+
   <exec_depend>ament_index_python</exec_depend>
   <exec_depend>car_autonomy_nodes</exec_depend>
   <exec_depend>car_decision</exec_depend>
@@ -29,7 +40,6 @@
   <test_depend>rclpy</test_depend>
   <test_depend>rosgraph_msgs</test_depend>
   <test_depend>ros_gz_interfaces</test_depend>
-  <test_depend>sensor_msgs</test_depend>
 
   <export>
     <build_type>ament_cmake</build_type>

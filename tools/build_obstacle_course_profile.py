@@ -11,7 +11,7 @@ import sys
 
 import yaml
 
-from generate_obstacle_course_world import WorldGenerationError, load_tracked_scenario
+from generate_obstacle_course_world import SCENARIO, WorldGenerationError, load_tracked_scenario
 
 REPO = Path(__file__).resolve().parents[1]
 CONFIG = Path("ros2_ws/src/car_bringup/config/obstacle_course")
@@ -26,7 +26,7 @@ def build_profile(
 ) -> dict:
     scenario_source = scenario_path if scenario_path.is_absolute() else REPO / scenario_path
     vehicle_profile_path = profile_path if profile_path.is_absolute() else REPO / profile_path
-    decision_source = decision_config_path or CONFIG / "decision.yaml"
+    decision_source = decision_config_path or CONFIG / "development/decision.yaml"
     if not decision_source.is_absolute():
         decision_source = REPO / decision_source
     scenario = load_tracked_scenario(scenario_source)
@@ -71,11 +71,11 @@ def build_profile(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--scenario-config", type=Path, required=True)
+    parser.add_argument("--scenario-config", type=Path, default=SCENARIO)
     parser.add_argument("--profile", type=Path, default=CONFIG / "rc_vehicle_reference.yaml")
     parser.add_argument("--decision-config", type=Path)
     parser.add_argument("--output", type=Path)
-    parser.add_argument("--run-purpose", choices=["diagnostic", "development", "demonstration"])
+    parser.add_argument("--run-purpose", choices=["development"])
     args = parser.parse_args(argv)
     if args.output is None:
         scenario = load_tracked_scenario(args.scenario_config)

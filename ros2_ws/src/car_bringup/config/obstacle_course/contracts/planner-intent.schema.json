@@ -12,7 +12,7 @@
   ],
   "properties": {
     "schema_version": {"const": "1.0"},
-    "scenario_id": {"enum": ["S0", "S1", "S2", "S3", "S3b", "S4", "S5", "S6-lidar-drop", "S6-camera-drop", "S7", "barrier_tuning"]},
+    "scenario_id": {"enum": ["S0", "S1", "S2", "S3", "S3b", "S4", "S5", "S6-lidar-drop", "S6-camera-drop", "S7", "barrier_tuning", "lane_circuit"]},
     "run_id": {"type": "string", "format": "uuid"},
     "run_purpose": {"enum": ["demonstration", "development", "diagnostic"]},
     "decision_event_id": {"type": "string", "format": "uuid"},

@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import argparse
-import copy
 import hashlib
 import json
 from pathlib import Path
@@ -16,11 +15,8 @@ import yaml
 
 REPO = Path(__file__).resolve().parents[1]
 CONFIG_ROOT = Path("ros2_ws/src/car_bringup/config/obstacle_course")
-SCENARIO_ROOT = CONFIG_ROOT / "scenarios"
-DEVELOPMENT_SCENARIO_ROOT = CONFIG_ROOT / "development/scenarios"
-BASE_WORLD = Path("simulation/worlds/obstacle_condensed.sdf")
-FRAGMENT_ROOT = Path("simulation/worlds/obstacle_course/fragments")
-ALLOWED_PURPOSES = {"demonstration", "development", "diagnostic"}
+SCENARIO = CONFIG_ROOT / "development/scenarios/lane_circuit.yaml"
+BASE_WORLD = Path("simulation/worlds/lane_circuit.sdf")
 
 
 class WorldGenerationError(ValueError):
@@ -62,13 +58,8 @@ def load_tracked_scenario(scenario_path: Path) -> dict:
     """Load a fixed-seed obstacle-course scenario file."""
     source = scenario_path if scenario_path.is_absolute() else REPO / scenario_path
     source = source.resolve()
-    production_root = (REPO / SCENARIO_ROOT).resolve()
-    development_root = (REPO / DEVELOPMENT_SCENARIO_ROOT).resolve()
-    is_development = source.is_relative_to(development_root)
-    if (not source.is_relative_to(production_root) and not is_development) or source.suffix != ".yaml":
-        raise WorldGenerationError(
-            f"scenario must be under {SCENARIO_ROOT} or {DEVELOPMENT_SCENARIO_ROOT}"
-        )
+    if source != (REPO / SCENARIO).resolve():
+        raise WorldGenerationError(f"Only {SCENARIO} is active. Previous maps are in archive/.")
     if not _is_tracked(source):
         raise WorldGenerationError(f"scenario must be tracked before generation: {source.relative_to(REPO)}")
     try:
@@ -77,10 +68,10 @@ def load_tracked_scenario(scenario_path: Path) -> dict:
         raise WorldGenerationError(f"cannot load scenario {source}: {exc}") from exc
     if not isinstance(scenario, dict) or not isinstance(scenario.get("seed"), int) or scenario["seed"] <= 0:
         raise WorldGenerationError("scenario must contain a positive fixed integer seed")
-    if scenario.get("run_purpose") not in ALLOWED_PURPOSES:
-        raise WorldGenerationError("scenario must define a recognized run_purpose")
-    if is_development and scenario.get("run_purpose") != "development":
-        raise WorldGenerationError("development scenarios must declare run_purpose: development")
+    if scenario.get("run_purpose") != "development":
+        raise WorldGenerationError("The circuit requires run_purpose: development")
+    if scenario.get("obstacles") or scenario.get("fault_injections"):
+        raise WorldGenerationError("The circuit has no staged obstacles or faults")
     if source.stem != scenario.get("scenario_id"):
         raise WorldGenerationError("scenario file name must match scenario_id")
     if scenario.get("world_path") != BASE_WORLD.as_posix():
@@ -91,17 +82,6 @@ def load_tracked_scenario(scenario_path: Path) -> dict:
     except (ValueError, KeyError, TypeError) as exc:
         raise WorldGenerationError(str(exc)) from exc
     return scenario
-
-
-def _fragment_model(fragment_path: Path) -> ET.Element:
-    try:
-        fragment_root = ET.parse(fragment_path).getroot()
-    except (OSError, ET.ParseError) as exc:
-        raise WorldGenerationError(f"cannot parse fragment {fragment_path}: {exc}") from exc
-    model = fragment_root.find("model")
-    if model is None:
-        raise WorldGenerationError(f"fragment must contain one model: {fragment_path}")
-    return copy.deepcopy(model)
 
 
 def _set_child_text(parent: ET.Element, tag: str, text: str) -> None:
@@ -125,10 +105,8 @@ def build_world(
     scenario_source = scenario_path if scenario_path.is_absolute() else REPO / scenario_path
     scenario_source = scenario_source.resolve()
     scenario = load_tracked_scenario(scenario_source)
-    if run_purpose is not None:
-        if run_purpose not in ALLOWED_PURPOSES:
-            raise WorldGenerationError(f"unrecognized run_purpose: {run_purpose}")
-        scenario = {**scenario, "run_purpose": run_purpose}
+    if run_purpose not in (None, "development"):
+        raise WorldGenerationError("The lane circuit requires development mode")
     base_path = REPO / BASE_WORLD
     if not base_path.is_file():
         raise WorldGenerationError(f"base world is missing: {BASE_WORLD}")
@@ -148,47 +126,46 @@ def build_world(
         raise WorldGenerationError("base world is missing the gazebo_truck model include")
     start = _pose(scenario["start_pose"], z=0.0675)
     _set_child_text(vehicle_include, "pose", " ".join(_f(value) for value in (*start[:3], 0.0, 0.0, start[3])))
-    overlay = world.find("model[@name='gazebo_truck_visual']")
-    if overlay is None:
-        raise WorldGenerationError("base world is missing the collisionless research vehicle overlay")
-    _set_child_text(overlay, "pose", f"{_f(start[0])} {_f(start[1])} 0.0675 0 0 {_f(start[3])}")
-
-    fragment_ids = []
-    entity_ids = ["gazebo_truck", "gazebo_truck_visual"]
-    for obstacle in scenario.get("obstacles", []):
-        fragment_id = obstacle["mesh_or_fragment"]
-        if Path(fragment_id).name != fragment_id:
-            raise WorldGenerationError(f"invalid fragment id: {fragment_id}")
-        fragment_path = REPO / FRAGMENT_ROOT / f"{fragment_id}.sdf"
-        if not fragment_path.is_file():
-            raise WorldGenerationError(f"unknown obstacle fragment {fragment_id!r}")
-        model = _fragment_model(fragment_path)
-        model.set("name", obstacle["entity_id"])
-        selected_pose = obstacle.get("initial_pose", obstacle["pose"])
-        x, y, z, yaw = _pose(selected_pose)
-        _set_child_text(model, "pose", " ".join(_f(value) for value in (x, y, z, 0.0, 0.0, yaw)))
-        world.append(model)
-        fragment_ids.append(fragment_id)
-        entity_ids.append(obstacle["entity_id"])
-
-    ET.indent(root, space="  ")
-    payload = ET.tostring(root, encoding="utf-8", xml_declaration=True) + b"\n"
     if output_path is None:
         output_path = REPO / "artifacts/obstacle-course/worlds" / f"{scenario['scenario_id']}.sdf"
     elif not output_path.is_absolute():
         output_path = REPO / output_path
     output_path = output_path.resolve()
+    from lane_circuit import build_mat
+
+    build_mat(world, output_path.parent)
+    # Attach the body directly so Gazebo interpolates it with the physics model.
+    truck = ET.parse(REPO / "simulation/models/rc_car/model.sdf").find("model")
+    truck.insert(0, vehicle_include.find("pose"))
+    truck.extend(vehicle_include.findall("plugin"))
+    truck.find("link[@name='base_link']").append(ET.fromstring("""
+      <visual name="circuit_suv">
+        <pose>0 0 -0.0655 1.57079632679 0 3.14159265359</pose>
+        <geometry><mesh>
+          <uri>model://rc_car/circuit_suv.glb</uri>
+          <scale>0.093 0.093 0.093</scale>
+        </mesh></geometry>
+        <visibility_flags>2</visibility_flags>
+      </visual>"""))
+    # Layer 2 contains the truck exterior and camera-only scenery.
+    lidar = truck.find(".//sensor[@name='front_lidar']/lidar")
+    ET.SubElement(lidar, "visibility_mask").text = "1"
+    world.remove(vehicle_include)
+    world.append(truck)
+    entity_ids = [model.get("name") for model in world.findall("model")]
+
+    ET.indent(root, space="  ")
+    payload = ET.tostring(root, encoding="utf-8", xml_declaration=True) + b"\n"
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_bytes(payload)
 
-    source_paths = [BASE_WORLD, scenario_source.relative_to(REPO)]
-    source_paths.extend(FRAGMENT_ROOT / f"{fragment_id}.sdf" for fragment_id in sorted(set(fragment_ids)))
-    source_paths.extend([
-        Path("ros2_ws/src/car_bringup/config/obstacle_course/research_assets.lock.yaml"),
-        Path("ros2_ws/src/car_bringup/config/obstacle_course/research_vehicle.lock.yaml"),
-        Path("ros2_ws/src/car_bringup/config/obstacle_course/assets.lock.yaml"),
+    source_paths = [
+        BASE_WORLD, scenario_source.relative_to(REPO),
+        Path("tools/lane_circuit.py"),
+        Path("simulation/models/rc_car/circuit_suv.glb"),
+        Path("simulation/models/rc_car/circuit_scenery.glb"),
         Path("simulation/models/rc_car/model.sdf"),
-    ])
+    ]
     return {
         "scenario_id": scenario["scenario_id"],
         "seed": scenario["seed"],
@@ -197,7 +174,7 @@ def build_world(
         "world_sha256": hashlib.sha256(payload).hexdigest(),
         "scenario_sha256": _sha256(scenario_source),
         "entity_ids": entity_ids,
-        "fragment_ids": fragment_ids,
+        "fragment_ids": [],
         "source_sha256": {
             path.as_posix(): _sha256(REPO / path)
             for path in source_paths
@@ -207,9 +184,9 @@ def build_world(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--scenario-config", type=Path, required=True)
+    parser.add_argument("--scenario-config", type=Path, default=SCENARIO)
     parser.add_argument("--output", type=Path)
-    parser.add_argument("--run-purpose", choices=sorted(ALLOWED_PURPOSES))
+    parser.add_argument("--run-purpose", choices=["development"])
     args = parser.parse_args(argv)
     try:
         metadata = build_world(args.scenario_config, args.output, run_purpose=args.run_purpose)

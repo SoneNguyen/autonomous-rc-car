@@ -88,7 +88,6 @@ thresholds:
     value: 16.0
     unit: d_stop(v)
     provenance: Development-only warning envelope leaves room to show CAUTION before a controlled detour
-    status: derived
   avoidance_distance_multiple_d_stop:
     value: 11.5
     unit: d_stop(v)
@@ -108,7 +107,6 @@ thresholds:
     unit: m/s
     provenance: Development-only caution speed; chosen to preserve more stopping distance while the widened
       caution-to-avoid transition is observed.
-    status: derived
   class_clearance_vehicle_width_multiple:
     barrier:
       value: 0.5

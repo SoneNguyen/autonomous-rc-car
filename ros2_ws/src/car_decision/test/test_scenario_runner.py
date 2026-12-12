@@ -50,27 +50,27 @@ def test_repeat_seed_schedule_is_base_plus_repeat_index_minus_one():
 
 
 def test_development_scenario_and_decision_configs_are_forwarded_to_launch(tmp_path):
-    scenario_path = tmp_path / "barrier_tuning.yaml"
-    scenario_path.write_text("scenario_id: barrier_tuning\n", encoding="utf-8")
+    scenario_path = tmp_path / "lane_circuit.yaml"
+    scenario_path.write_text("scenario_id: lane_circuit\n", encoding="utf-8")
     decision_path = tmp_path / "decision.yaml"
 
     overrides = _scenario_launch_overrides(
         scenario_path, decision_path, run_purpose="development", headless=True,
-        seed=87001, run_id="test-run", run_dir=tmp_path / "run-output",
+        seed=87002, run_id="test-run", run_dir=tmp_path / "run-output",
     )
 
     assert f"scenario_config:={scenario_path}" in overrides
     assert f"decision_config:={decision_path}" in overrides
-    assert "scenario:=barrier_tuning" in overrides
+    assert "scenario:=lane_circuit" in overrides
     assert "run_purpose:=development" in overrides
-    assert "seed:=87001" in overrides
+    assert "seed:=87002" in overrides
 
     visible = _scenario_launch_overrides(
         scenario_path, decision_path, run_purpose="development", headless=False,
-        seed=87001, run_id="visible-run", run_dir=tmp_path / "visible-output",
+        seed=87002, run_id="visible-run", run_dir=tmp_path / "visible-output",
     )
     assert "headless:=false" in visible
-    assert "dashboard:=true" in visible
+    assert "headless:=true" in overrides
 
 
 def test_launch_descendant_snapshot_captures_ros_process_groups_before_shutdown():

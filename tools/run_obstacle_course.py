@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run fixed-seed Obstacle course scenarios and score their recorded behavior."""
+"""Run the indoor RC lane circuit and record its sensor evidence."""
 
 from __future__ import annotations
 
@@ -18,13 +18,11 @@ import uuid
 
 import yaml
 
-from freeze_obstacle_course_inputs import REPO, root_hash_for_inputs
+from generate_obstacle_course_world import REPO, SCENARIO, CONFIG_ROOT as CONFIG
 from validate_obstacle_course_config import validate_instance
 from verify_obstacle_course_inputs import verify_manifest
 
 
-CONFIG = Path("ros2_ws/src/car_bringup/config/obstacle_course")
-SCENARIOS = ("S0", "S1", "S2", "S3", "S3b", "S4", "S5", "S6-lidar-drop", "S6-camera-drop", "S7")
 BEHAVIORS = {"FOLLOW_ROUTE", "CAUTION", "AVOID_LEFT", "AVOID_RIGHT", "STOP", "RESUME"}
 
 
@@ -35,12 +33,12 @@ def _ros_runtime_paths() -> tuple[Path, Path]:
     if not ros_setup.is_file():
         raise RuntimeError(
             f"ROS setup was not found at {ros_setup}. Install the documented ROS 2 "
-            "distribution, then see docs/quickstart.md sections 1–2."
+            "distribution, then see README.md installation and build instructions."
         )
     if not overlay_setup.is_file():
         raise RuntimeError(
             f"workspace install was not found at {overlay_setup}. Build the workspace "
-            "as described in docs/quickstart.md section 2."
+            "as described in README.md build instructions."
         )
     if shutil.which("bash") is None:
         raise RuntimeError("bash is required to source the ROS and workspace setup files")
@@ -69,7 +67,7 @@ def _check_ros_runtime(ros_setup: Path, overlay_setup: Path) -> dict[str, str]:
         detail = (result.stderr or result.stdout).strip()
         raise RuntimeError(
             "could not initialize ROS 2 and the car_bringup workspace overlay. "
-            "Rebuild using docs/quickstart.md section 2, then retry."
+            "Rebuild using README.md build instructions, then retry."
             + (f"\n{detail}" if detail else "")
         )
     return json.loads(result.stdout)
@@ -211,7 +209,6 @@ def _scenario_launch_overrides(
     seed: int,
     run_id: str,
     run_dir: Path,
-    dashboard: bool | None = None,
 ) -> list[str]:
     scenario = yaml.safe_load(scenario_path.read_text(encoding="utf-8"))
     overrides = [
@@ -221,9 +218,6 @@ def _scenario_launch_overrides(
         f"headless:={'true' if headless else 'false'}", f"seed:={seed}", f"run_id:={run_id}",
         f"run_output_dir:={run_dir}",
     ]
-    dashboard_enabled = not headless if dashboard is None else dashboard
-    if dashboard_enabled:
-        overrides.append("dashboard:=true")
     return overrides
 
 
@@ -319,7 +313,7 @@ def _route_end_is_stable(run_dir: Path, route_length_m: float) -> bool:
 def _run_one(scenario_path: Path, decision_config_path: Path, *, repeat_index: int, seed: int, run_purpose: str,
              frozen_root: str, manifest_path: Path | None,
              wall_timeout_s: float, headless: bool,
-             ros_setup: Path, overlay_setup: Path, dashboard: bool | None = None) -> tuple[dict, dict]:
+             ros_setup: Path, overlay_setup: Path) -> tuple[dict, dict]:
     scenario = yaml.safe_load(scenario_path.read_text(encoding="utf-8"))
     run_id = str(uuid.uuid4())
     run_dir = REPO / "artifacts/obstacle-course/runs" / run_id
@@ -328,7 +322,7 @@ def _run_one(scenario_path: Path, decision_config_path: Path, *, repeat_index: i
         "car_bringup", "obstacle_course.launch.py",
         *_scenario_launch_overrides(
             scenario_path, decision_config_path, run_purpose=run_purpose,
-            headless=headless, seed=seed, run_id=run_id, run_dir=run_dir, dashboard=dashboard,
+            headless=headless, seed=seed, run_id=run_id, run_dir=run_dir,
         ),
     ]
     if frozen_root:
@@ -442,120 +436,89 @@ def _write_report(scenario, repeats, mode, run_purpose, frozen_root, identity, r
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    selection = parser.add_mutually_exclusive_group(required=True)
-    selection.add_argument("--scenario", choices=SCENARIOS)
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--scenario", choices=[SCENARIO.stem])
     selection.add_argument("--all", action="store_true")
     selection.add_argument("--scenario-config", type=Path)
     parser.add_argument("--decision-config", type=Path)
     parser.add_argument("--repeats", type=int, default=1)
     parser.add_argument("--quick", action="store_true")
-    parser.add_argument("--run-purpose", choices=("diagnostic", "development", "demonstration"))
+    parser.add_argument("--run-purpose", choices=["development"], default="development")
     parser.add_argument("--manifest", type=Path)
-    parser.add_argument("--wall-timeout-s", type=float, default=35.0)
-    parser.add_argument("--headless", action=argparse.BooleanOptionalAction, default=True)
-    parser.add_argument(
-        "--dashboard", action=argparse.BooleanOptionalAction, default=None,
-        help="Show the browser dashboard. Defaults to enabled with the Gazebo GUI.",
-    )
+    parser.add_argument("--wall-timeout-s", type=float, default=450.0)
+    parser.add_argument("--headless", action=argparse.BooleanOptionalAction, default=False,
+                        help="Run the simulation and record logs without a Gazebo window.")
     args = parser.parse_args(argv)
-    purpose = args.run_purpose or ("diagnostic" if args.quick else "demonstration")
+    purpose = args.run_purpose
     if args.repeats < 1 or args.wall_timeout_s <= 0:
         parser.error("repeats and wall timeout must be positive")
     if args.quick:
         args.repeats = 1
-        purpose = args.run_purpose or "diagnostic"
     frozen_root = ""
-    if purpose == "demonstration":
-        if not args.manifest:
-            parser.error("demonstration runs require --manifest")
-        check = verify_manifest(args.manifest)
-        if not check["valid"]:
-            print(json.dumps(check, indent=2), file=sys.stderr)
-            return 2
-        frozen_root = check["root_sha256"]
-    elif args.manifest:
+    if args.manifest:
         check = verify_manifest(args.manifest)
         if not check["valid"]:
             print(json.dumps(check, indent=2), file=sys.stderr)
             return 2
         frozen_root = check["root_sha256"]
 
-    scenario_paths = []
-    if args.scenario_config:
-        scenario_paths = [args.scenario_config if args.scenario_config.is_absolute() else REPO / args.scenario_config]
-    elif args.all:
-        scenario_paths = [REPO / CONFIG / "scenarios" / f"{name}.yaml" for name in SCENARIOS]
-    else:
-        scenario_paths = [REPO / CONFIG / "scenarios" / f"{args.scenario}.yaml"]
-    scenario_paths = [path.resolve() for path in scenario_paths]
-    development_root = (REPO / CONFIG / "development").resolve()
-    development_scenario_root = (development_root / "scenarios").resolve()
-    decision_config_path = (
-        args.decision_config if args.decision_config and args.decision_config.is_absolute()
-        else REPO / args.decision_config if args.decision_config
-        else REPO / CONFIG / "decision.yaml"
-    ).resolve()
-    is_development_decision = decision_config_path.is_relative_to(development_root)
-    if not decision_config_path.is_file():
-        parser.error(f"decision config does not exist: {decision_config_path}")
-    for scenario_path in scenario_paths:
-        if not scenario_path.is_file():
-            parser.error(f"scenario config does not exist: {scenario_path}")
-        is_development_scenario = scenario_path.is_relative_to(development_scenario_root)
-        if is_development_scenario != is_development_decision:
-            parser.error("development scenarios and decision configs must be selected together")
-        if is_development_scenario and purpose != "development":
-            parser.error("development configs require --run-purpose development")
-        if not scenario_path.is_relative_to((REPO / CONFIG / "scenarios").resolve()) and not is_development_scenario:
-            parser.error(f"scenario config must be in the production or development scenario directory: {scenario_path}")
+    scenario_path = REPO / SCENARIO
+    decision_config_path = REPO / CONFIG / "development/decision.yaml"
+    if args.scenario_config and (REPO / args.scenario_config).resolve() != scenario_path:
+        parser.error("Only lane_circuit.yaml is active. Previous maps are in archive/.")
+    if args.decision_config and (REPO / args.decision_config).resolve() != decision_config_path:
+        parser.error("Use the lane circuit development decision.yaml")
+    for path in (scenario_path, decision_config_path):
+        if not path.is_file():
+            parser.error(f"Missing lane circuit config: {path}")
+    model_dir = REPO / "artifacts/obstacle-course/lane-model"
+    if not all((model_dir / f"{name}.xml.gz").is_file() for name in ("shape", "marking")):
+        parser.error("Train the lane classifiers first with python3 tools/train_lane_model.py")
     try:
         ros_setup, overlay_setup = _ros_runtime_paths()
         runtime = _check_ros_runtime(ros_setup, overlay_setup)
     except RuntimeError as exc:
         print(f"run_obstacle_course: {exc}", file=sys.stderr)
         return 2
-    mode = "quick" if args.quick else ("all" if args.all else ("single" if len(scenario_paths) == 1 and args.repeats == 1 else "scenario"))
+    mode = "quick" if args.repeats == 1 else "scenario"
     aggregate_status = 0
-    for scenario_path in scenario_paths:
-        scenario = yaml.safe_load(scenario_path.read_text(encoding="utf-8"))
-        repeat_reports = []
-        last_details = None
-        for repeat_index in range(1, args.repeats + 1):
-            seed = seed_for_repeat(int(scenario["seed"]), repeat_index)
-            if purpose == "demonstration":
-                check = verify_manifest(args.manifest)
-                if not check["valid"] or check["root_sha256"] != frozen_root:
-                    print(json.dumps({"error": "frozen inputs changed before run", **check}), file=sys.stderr)
-                    return 2
-            repeat, details = _run_one(
-                scenario_path, decision_config_path, repeat_index=repeat_index, seed=seed,
-                run_purpose=purpose, frozen_root=frozen_root,
-                manifest_path=args.manifest,
-                wall_timeout_s=args.wall_timeout_s, headless=args.headless,
-                ros_setup=ros_setup, overlay_setup=overlay_setup, dashboard=args.dashboard,
-            )
-            repeat_reports.append(repeat)
-            last_details = details
-            print(json.dumps({"scenario_id": scenario["scenario_id"], "repeat": repeat_index, "seed": seed,
-                              "status": repeat["status"], "observed_behavior_sequence": repeat["observed_behavior_sequence"],
-                              "actual_trigger_components": repeat["actual_trigger_components"],
-                              "contact_outcome": repeat["contact_outcome"]}, sort_keys=True), flush=True)
-        if last_details is None:
-            continue
-        report_dir = REPO / "artifacts/obstacle-course/runs" / str(uuid.uuid4())
-        report_dir.mkdir(parents=True, exist_ok=False)
-        identity = _source_identity(
-            scenario_path, decision_config_path,
-            last_details["profile_path"], last_details["world_path"], runtime,
+    scenario = yaml.safe_load(scenario_path.read_text(encoding="utf-8"))
+    repeat_reports = []
+    last_details = None
+    for repeat_index in range(1, args.repeats + 1):
+        seed = seed_for_repeat(int(scenario["seed"]), repeat_index)
+        if args.manifest:
+            check = verify_manifest(args.manifest)
+            if not check["valid"] or check["root_sha256"] != frozen_root:
+                print(json.dumps({"error": "frozen inputs changed before run", **check}), file=sys.stderr)
+                return 2
+        repeat, details = _run_one(
+            scenario_path, decision_config_path, repeat_index=repeat_index, seed=seed,
+            run_purpose=purpose, frozen_root=frozen_root,
+            manifest_path=args.manifest,
+            wall_timeout_s=args.wall_timeout_s, headless=args.headless,
+            ros_setup=ros_setup, overlay_setup=overlay_setup,
         )
-        report = _write_report(scenario, repeat_reports, mode, purpose, frozen_root, identity, report_dir)
-        report["report_path"] = f"artifacts/obstacle-course/runs/{report_dir.name}/report.json"
-        validate_instance("run-report.schema.json", report)
-        path = report_dir / "report.json"
-        path.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-        print(json.dumps({"report": str(path.relative_to(REPO)), "status": report["status"], "qualified": report["qualified"]}, sort_keys=True), flush=True)
-        if report["status"] not in {"pass", "smoke"}:
-            aggregate_status = 1
+        repeat_reports.append(repeat)
+        last_details = details
+        print(json.dumps({"scenario_id": scenario["scenario_id"], "repeat": repeat_index, "seed": seed,
+                          "status": repeat["status"], "observed_behavior_sequence": repeat["observed_behavior_sequence"],
+                          "actual_trigger_components": repeat["actual_trigger_components"],
+                          "contact_outcome": repeat["contact_outcome"]}, sort_keys=True), flush=True)
+    report_dir = REPO / "artifacts/obstacle-course/runs" / str(uuid.uuid4())
+    report_dir.mkdir(parents=True, exist_ok=False)
+    identity = _source_identity(
+        scenario_path, decision_config_path,
+        last_details["profile_path"], last_details["world_path"], runtime,
+    )
+    report = _write_report(scenario, repeat_reports, mode, purpose, frozen_root, identity, report_dir)
+    report["report_path"] = f"artifacts/obstacle-course/runs/{report_dir.name}/report.json"
+    validate_instance("run-report.schema.json", report)
+    path = report_dir / "report.json"
+    path.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    print(json.dumps({"report": str(path.relative_to(REPO)), "status": report["status"], "qualified": report["qualified"]}, sort_keys=True), flush=True)
+    if report["status"] not in {"pass", "smoke"}:
+        aggregate_status = 1
     return aggregate_status
 
 

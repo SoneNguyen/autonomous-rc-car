@@ -33,3 +33,6 @@ ros2_ws/log/
 
 # Generated datasets, model weights, and evaluation outputs
 /artifacts/
+
+# Machine-specific snapshots of builds, caches and run history
+/archive

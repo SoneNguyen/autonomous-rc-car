@@ -23,7 +23,7 @@
     "schema_version": {"const": "1.0"},
     "report_id": {"type": "string", "format": "uuid"},
     "created_utc": {"type": "string", "format": "date-time"},
-    "scenario_id": {"enum": ["S0", "S1", "S2", "S3", "S3b", "S4", "S5", "S6-lidar-drop", "S6-camera-drop", "S7", "barrier_tuning"]},
+    "scenario_id": {"enum": ["S0", "S1", "S2", "S3", "S3b", "S4", "S5", "S6-lidar-drop", "S6-camera-drop", "S7", "barrier_tuning", "lane_circuit"]},
     "run_purpose": {"enum": ["demonstration", "development", "diagnostic"]},
     "mode": {"enum": ["single", "scenario", "all", "quick", "manual"]},
     "status": {"enum": ["pass", "fail", "blocked", "partial", "smoke", "not_run"]},

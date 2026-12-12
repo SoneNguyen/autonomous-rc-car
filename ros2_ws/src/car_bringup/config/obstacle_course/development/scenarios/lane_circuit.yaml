@@ -1,0 +1,266 @@
+schema_version: '1.0'
+scenario_id: lane_circuit
+seed: 87002
+run_purpose: development
+world_path: simulation/worlds/lane_circuit.sdf
+lighting_profile: world_default
+vehicle_preset: rc_vehicle_reference
+entry_speed_mps: &speed {value: 0.35, unit: m/s, provenance: RC entry speed, status: derived}
+start_pose:
+  x: &origin {value: 0, unit: m, provenance: Indoor circuit layout, status: derived}
+  y: *origin
+  yaw: &heading {value: 0, unit: rad, provenance: Circuit tangent, status: derived}
+route:
+  frame: vehicle_relative
+  # Cross the central avenue, take the north exit of the roundabout and return via the west bend.
+  waypoints:
+    - x: {<<: *origin, value: 0.000000}
+      y: {<<: *origin, value: 0.000000}
+      yaw: {<<: *heading, value: 0.000000}
+    - x: {<<: *origin, value: 4.250000}
+      y: {<<: *origin, value: 0.000000}
+      yaw: {<<: *heading, value: 0.000000}
+    - x: {<<: *origin, value: 4.474354}
+      y: {<<: *origin, value: 0.022097}
+      yaw: {<<: *heading, value: 0.196350}
+    - x: {<<: *origin, value: 4.690086}
+      y: {<<: *origin, value: 0.087539}
+      yaw: {<<: *heading, value: 0.392699}
+    - x: {<<: *origin, value: 4.888906}
+      y: {<<: *origin, value: 0.193810}
+      yaw: {<<: *heading, value: 0.589049}
+    - x: {<<: *origin, value: 5.063173}
+      y: {<<: *origin, value: 0.336827}
+      yaw: {<<: *heading, value: 0.785398}
+    - x: {<<: *origin, value: 5.206190}
+      y: {<<: *origin, value: 0.511094}
+      yaw: {<<: *heading, value: 0.981748}
+    - x: {<<: *origin, value: 5.312461}
+      y: {<<: *origin, value: 0.709914}
+      yaw: {<<: *heading, value: 1.178097}
+    - x: {<<: *origin, value: 5.377903}
+      y: {<<: *origin, value: 0.925646}
+      yaw: {<<: *heading, value: 1.374447}
+    - x: {<<: *origin, value: 5.400000}
+      y: {<<: *origin, value: 1.150000}
+      yaw: {<<: *heading, value: 1.570796}
+    - x: {<<: *origin, value: 5.400000}
+      y: {<<: *origin, value: 2.450000}
+      yaw: {<<: *heading, value: 1.570796}
+    - x: {<<: *origin, value: 5.422097}
+      y: {<<: *origin, value: 2.674354}
+      yaw: {<<: *heading, value: 1.374447}
+    - x: {<<: *origin, value: 5.487539}
+      y: {<<: *origin, value: 2.890086}
+      yaw: {<<: *heading, value: 1.178097}
+    - x: {<<: *origin, value: 5.593810}
+      y: {<<: *origin, value: 3.088906}
+      yaw: {<<: *heading, value: 0.981748}
+    - x: {<<: *origin, value: 5.736827}
+      y: {<<: *origin, value: 3.263173}
+      yaw: {<<: *heading, value: 0.785398}
+    - x: {<<: *origin, value: 5.911094}
+      y: {<<: *origin, value: 3.406190}
+      yaw: {<<: *heading, value: 0.589049}
+    - x: {<<: *origin, value: 6.109914}
+      y: {<<: *origin, value: 3.512461}
+      yaw: {<<: *heading, value: 0.392699}
+    - x: {<<: *origin, value: 6.325646}
+      y: {<<: *origin, value: 3.577903}
+      yaw: {<<: *heading, value: 0.196350}
+    - x: {<<: *origin, value: 6.550000}
+      y: {<<: *origin, value: 3.600000}
+      yaw: {<<: *heading, value: 0.000000}
+    - x: {<<: *origin, value: 8.267949}
+      y: {<<: *origin, value: 3.600000}
+      yaw: {<<: *heading, value: 0.000000}
+    - x: {<<: *origin, value: 8.441597}
+      y: {<<: *origin, value: 3.584808}
+      yaw: {<<: *heading, value: -0.174533}
+    - x: {<<: *origin, value: 8.609969}
+      y: {<<: *origin, value: 3.539693}
+      yaw: {<<: *heading, value: -0.349066}
+    - x: {<<: *origin, value: 8.767949}
+      y: {<<: *origin, value: 3.466025}
+      yaw: {<<: *heading, value: -0.523599}
+    - x: {<<: *origin, value: 8.910737}
+      y: {<<: *origin, value: 3.366044}
+      yaw: {<<: *heading, value: -0.698132}
+    - x: {<<: *origin, value: 9.033994}
+      y: {<<: *origin, value: 3.242788}
+      yaw: {<<: *heading, value: -0.872665}
+    - x: {<<: *origin, value: 9.133975}
+      y: {<<: *origin, value: 3.100000}
+      yaw: {<<: *heading, value: -1.047198}
+    - x: {<<: *origin, value: 9.245893}
+      y: {<<: *origin, value: 2.943248}
+      yaw: {<<: *heading, value: -0.854293}
+    - x: {<<: *origin, value: 9.385787}
+      y: {<<: *origin, value: 2.810859}
+      yaw: {<<: *heading, value: -0.661388}
+    - x: {<<: *origin, value: 9.548467}
+      y: {<<: *origin, value: 2.707746}
+      yaw: {<<: *heading, value: -0.468483}
+    - x: {<<: *origin, value: 9.727897}
+      y: {<<: *origin, value: 2.637732}
+      yaw: {<<: *heading, value: -0.275578}
+    - x: {<<: *origin, value: 9.917421}
+      y: {<<: *origin, value: 2.603416}
+      yaw: {<<: *heading, value: -0.082673}
+    - x: {<<: *origin, value: 10.110008}
+      y: {<<: *origin, value: 2.606069}
+      yaw: {<<: *heading, value: 0.110231}
+    - x: {<<: *origin, value: 10.298515}
+      y: {<<: *origin, value: 2.645595}
+      yaw: {<<: *heading, value: 0.303136}
+    - x: {<<: *origin, value: 10.475947}
+      y: {<<: *origin, value: 2.720526}
+      yaw: {<<: *heading, value: 0.496041}
+    - x: {<<: *origin, value: 10.635724}
+      y: {<<: *origin, value: 2.828083}
+      yaw: {<<: *heading, value: 0.688946}
+    - x: {<<: *origin, value: 10.771917}
+      y: {<<: *origin, value: 2.964276}
+      yaw: {<<: *heading, value: 0.881851}
+    - x: {<<: *origin, value: 10.879474}
+      y: {<<: *origin, value: 3.124053}
+      yaw: {<<: *heading, value: 1.074755}
+    - x: {<<: *origin, value: 10.954405}
+      y: {<<: *origin, value: 3.301485}
+      yaw: {<<: *heading, value: 1.267660}
+    - x: {<<: *origin, value: 10.993931}
+      y: {<<: *origin, value: 3.489992}
+      yaw: {<<: *heading, value: 1.460565}
+    - x: {<<: *origin, value: 10.996584}
+      y: {<<: *origin, value: 3.682579}
+      yaw: {<<: *heading, value: 1.653470}
+    - x: {<<: *origin, value: 10.962268}
+      y: {<<: *origin, value: 3.872103}
+      yaw: {<<: *heading, value: 1.846375}
+    - x: {<<: *origin, value: 10.892254}
+      y: {<<: *origin, value: 4.051533}
+      yaw: {<<: *heading, value: 2.039279}
+    - x: {<<: *origin, value: 10.789141}
+      y: {<<: *origin, value: 4.214213}
+      yaw: {<<: *heading, value: 2.232184}
+    - x: {<<: *origin, value: 10.656752}
+      y: {<<: *origin, value: 4.354107}
+      yaw: {<<: *heading, value: 2.425089}
+    - x: {<<: *origin, value: 10.500000}
+      y: {<<: *origin, value: 4.466025}
+      yaw: {<<: *heading, value: 2.617994}
+    - x: {<<: *origin, value: 10.357212}
+      y: {<<: *origin, value: 4.566006}
+      yaw: {<<: *heading, value: 2.443461}
+    - x: {<<: *origin, value: 10.233956}
+      y: {<<: *origin, value: 4.689263}
+      yaw: {<<: *heading, value: 2.268928}
+    - x: {<<: *origin, value: 10.133975}
+      y: {<<: *origin, value: 4.832051}
+      yaw: {<<: *heading, value: 2.094395}
+    - x: {<<: *origin, value: 10.060307}
+      y: {<<: *origin, value: 4.990031}
+      yaw: {<<: *heading, value: 1.919862}
+    - x: {<<: *origin, value: 10.015192}
+      y: {<<: *origin, value: 5.158403}
+      yaw: {<<: *heading, value: 1.745329}
+    - x: {<<: *origin, value: 10.000000}
+      y: {<<: *origin, value: 5.332051}
+      yaw: {<<: *heading, value: 1.570796}
+    - x: {<<: *origin, value: 10.000000}
+      y: {<<: *origin, value: 5.550000}
+      yaw: {<<: *heading, value: 1.570796}
+    - x: {<<: *origin, value: 9.968296}
+      y: {<<: *origin, value: 5.871899}
+      yaw: {<<: *heading, value: 1.767146}
+    - x: {<<: *origin, value: 9.874401}
+      y: {<<: *origin, value: 6.181428}
+      yaw: {<<: *heading, value: 1.963495}
+    - x: {<<: *origin, value: 9.721925}
+      y: {<<: *origin, value: 6.466691}
+      yaw: {<<: *heading, value: 2.159845}
+    - x: {<<: *origin, value: 9.516726}
+      y: {<<: *origin, value: 6.716726}
+      yaw: {<<: *heading, value: 2.356194}
+    - x: {<<: *origin, value: 9.266691}
+      y: {<<: *origin, value: 6.921925}
+      yaw: {<<: *heading, value: 2.552544}
+    - x: {<<: *origin, value: 8.981428}
+      y: {<<: *origin, value: 7.074401}
+      yaw: {<<: *heading, value: 2.748894}
+    - x: {<<: *origin, value: 8.671899}
+      y: {<<: *origin, value: 7.168296}
+      yaw: {<<: *heading, value: 2.945243}
+    - x: {<<: *origin, value: 8.350000}
+      y: {<<: *origin, value: 7.200000}
+      yaw: {<<: *heading, value: 3.141593}
+    - x: {<<: *origin, value: -0.850000}
+      y: {<<: *origin, value: 7.200000}
+      yaw: {<<: *heading, value: 3.141593}
+    - x: {<<: *origin, value: -1.171899}
+      y: {<<: *origin, value: 7.168296}
+      yaw: {<<: *heading, value: 3.337942}
+    - x: {<<: *origin, value: -1.481428}
+      y: {<<: *origin, value: 7.074401}
+      yaw: {<<: *heading, value: 3.534292}
+    - x: {<<: *origin, value: -1.766691}
+      y: {<<: *origin, value: 6.921925}
+      yaw: {<<: *heading, value: 3.730641}
+    - x: {<<: *origin, value: -2.016726}
+      y: {<<: *origin, value: 6.716726}
+      yaw: {<<: *heading, value: 3.926991}
+    - x: {<<: *origin, value: -2.221925}
+      y: {<<: *origin, value: 6.466691}
+      yaw: {<<: *heading, value: 4.123340}
+    - x: {<<: *origin, value: -2.374401}
+      y: {<<: *origin, value: 6.181428}
+      yaw: {<<: *heading, value: 4.319690}
+    - x: {<<: *origin, value: -2.468296}
+      y: {<<: *origin, value: 5.871899}
+      yaw: {<<: *heading, value: 4.516039}
+    - x: {<<: *origin, value: -2.500000}
+      y: {<<: *origin, value: 5.550000}
+      yaw: {<<: *heading, value: 4.712389}
+    - x: {<<: *origin, value: -2.500000}
+      y: {<<: *origin, value: 4.750000}
+      yaw: {<<: *heading, value: 4.712389}
+    - x: {<<: *origin, value: -2.477903}
+      y: {<<: *origin, value: 4.525646}
+      yaw: {<<: *heading, value: 4.908739}
+    - x: {<<: *origin, value: -2.412461}
+      y: {<<: *origin, value: 4.309914}
+      yaw: {<<: *heading, value: 5.105088}
+    - x: {<<: *origin, value: -2.306190}
+      y: {<<: *origin, value: 4.111094}
+      yaw: {<<: *heading, value: 5.301438}
+    - x: {<<: *origin, value: -2.163173}
+      y: {<<: *origin, value: 3.936827}
+      yaw: {<<: *heading, value: 5.497787}
+    - x: {<<: *origin, value: -1.988906}
+      y: {<<: *origin, value: 3.793810}
+      yaw: {<<: *heading, value: 5.694137}
+    - x: {<<: *origin, value: -1.790086}
+      y: {<<: *origin, value: 3.687539}
+      yaw: {<<: *heading, value: 5.890486}
+    - x: {<<: *origin, value: -1.574354}
+      y: {<<: *origin, value: 3.622097}
+      yaw: {<<: *heading, value: 6.086836}
+    - x: {<<: *origin, value: -1.350000}
+      y: {<<: *origin, value: 3.600000}
+      yaw: {<<: *heading, value: 6.283185}
+    - x: {<<: *origin, value: 3.800000}
+      y: {<<: *origin, value: 3.600000}
+      yaw: {<<: *heading, value: 6.283185}
+  length_m: {<<: *origin, value: 38.972999, provenance: Sum of waypoint chord lengths}
+  sizing:
+    entry_speed_mps: *speed
+    approach_distance_m: {<<: *origin, value: 4.25}
+    lateral_shift_m: *origin
+    lane_change_count: 0
+    recovery_distance_m: {<<: *origin, value: 5.15}
+obstacles: []
+expected_behavior_sequence: [FOLLOW_ROUTE]
+expected_trigger_components: []
+contact_rule: no_non_ground_contact
+setup_sheet: README.md#indoor-lane-circuit
+run_timeout_s: {value: 160, unit: s, provenance: Includes startup and braking, status: derived}

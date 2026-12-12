@@ -31,12 +31,7 @@ from car_decision.odometry_evidence_node import pose_components, relative_pose  
 
 
 CONFIG_ROOT = REPO / "ros2_ws/src/car_bringup/config/obstacle_course"
-SCENARIOS = CONFIG_ROOT / "scenarios"
 SCHEMA = REPO / "ros2_ws/src/car_bringup/config/obstacle_course/contracts/component-evidence.schema.json"
-
-
-def _scenario(name):
-    return yaml.safe_load((SCENARIOS / f"{name}.yaml").read_text(encoding="utf-8"))
 
 
 def _record(component, payload, *, freshness_state="fresh", run_purpose="diagnostic"):
@@ -82,7 +77,10 @@ def test_clock_epoch_increments_on_simulation_reset_and_not_on_equal_time():
 
 
 def test_fixed_seed_dropout_windows_are_half_open_and_sensor_specific():
-    scenario = _scenario("S6-lidar-drop")
+    scenario = {"fault_injections": [{
+        "action": "drop", "component": "lidar",
+        "start_sim_time": {"value": 1}, "end_sim_time": {"value": 4},
+    }]}
     assert not fault_active(scenario, "lidar", 999_999_999)
     assert fault_active(scenario, "lidar", 1_000_000_000)
     assert fault_active(scenario, "lidar", 3_999_999_999)
@@ -153,7 +151,7 @@ def test_lidar_transform_groups_returns_into_five_vehicle_relative_sectors():
 
 
 def test_hsv_classifier_separates_red_barrier_orange_post_and_blue_gate():
-    decision = yaml.safe_load((CONFIG_ROOT / "decision.yaml").read_text(encoding="utf-8"))
+    decision = yaml.safe_load((CONFIG_ROOT / "development/decision.yaml").read_text(encoding="utf-8"))
     frame = np.zeros((100, 180, 3), dtype=np.uint8)
     frame[20:45, 10:40] = (0, 0, 255)
     frame[20:45, 70:100] = (0, 165, 255)
@@ -166,7 +164,7 @@ def test_hsv_classifier_separates_red_barrier_orange_post_and_blue_gate():
 
 
 def test_hsv_classifier_merges_fragmented_same_color_mesh_but_keeps_separate_objects():
-    decision = yaml.safe_load((CONFIG_ROOT / "decision.yaml").read_text(encoding="utf-8"))
+    decision = yaml.safe_load((CONFIG_ROOT / "development/decision.yaml").read_text(encoding="utf-8"))
     frame = np.zeros((70, 180, 3), dtype=np.uint8)
     frame[20:35, 15:25] = (0, 0, 255)
     frame[20:35, 31:41] = (0, 0, 255)
@@ -178,7 +176,7 @@ def test_hsv_classifier_merges_fragmented_same_color_mesh_but_keeps_separate_obj
 
 
 def test_hsv_classifier_deduplicates_overlapping_colors_on_one_mesh():
-    decision = yaml.safe_load((CONFIG_ROOT / "decision.yaml").read_text(encoding="utf-8"))
+    decision = yaml.safe_load((CONFIG_ROOT / "development/decision.yaml").read_text(encoding="utf-8"))
     hsv = np.zeros((80, 180, 3), dtype=np.uint8)
     hsv[20:45, 20:34] = (0, 255, 255)   # red center
     hsv[20:45, 10:20] = (10, 255, 255)  # orange reflector at the left edge
@@ -213,3 +211,29 @@ def test_demonstration_records_require_the_frozen_root():
     del record["frozen_inputs_root_sha256"]
     with pytest.raises(Exception):
         Draft202012Validator(schema).validate(record)
+
+
+def test_camera_preview_encodes_only_for_open_sensor_panel(monkeypatch):
+    pytest.importorskip("cv_bridge")
+    from car_decision.camera_evidence_node import CameraEvidenceNode
+    from sensor_msgs.msg import Image
+
+    published = []
+    publisher = SimpleNamespace(get_subscription_count=lambda: 0, publish=published.append)
+    camera = SimpleNamespace(_preview_publisher=publisher, _last_preview_wall_ns=0,
+                             _preview_period_ns=60_000_000)
+    source = Image()
+    source.header.frame_id = "front_camera"
+    frame = np.zeros((480, 640, 3), np.uint8)
+    lane = {"shape": "straight", "marking": "dashed"}
+    with monkeypatch.context() as patch:
+        patch.setattr(cv2, "imencode", lambda *args: pytest.fail("unused preview was encoded"))
+        CameraEvidenceNode._publish_preview(camera, source, frame, lane)
+    assert not published
+    publisher.get_subscription_count = lambda: 1
+    CameraEvidenceNode._publish_preview(camera, source, frame, lane)
+    assert len(published) == 1
+    assert published[0].header.frame_id == "front_camera"
+    preview = cv2.imdecode(np.frombuffer(published[0].data, np.uint8), cv2.IMREAD_COLOR)
+    assert preview.shape == (240, 320, 3)
+    assert preview[:34].max() > 150  # White lane label on the black test image.

@@ -31,14 +31,47 @@ def _yaml(path):
     return yaml.safe_load(path.read_text(encoding="utf-8"))
 
 
+def _test_scene(scenario_id):
+    """Minimal geometry for barrier and gate unit tests, independent of the demo map."""
+    def pose(x, y=0):
+        return {"x": {"value": x}, "y": {"value": y}, "yaw": {"value": 0}}
+
+    def obstacle(entity, kind, x, y=0):
+        length, width, height = (0.27, 0.036, 0.54) if kind == "gate" else (0.5511, 0.2167, 0.1331)
+        return {
+            "entity_id": entity, "class": kind, "pose": pose(x, y),
+            "dimensions_m": {
+                "length": {"value": length}, "width": {"value": width}, "height": {"value": height},
+            },
+        }
+
+    length = 0.85 if scenario_id == "S3" else 1.8
+    obstacles = [obstacle("barrier_01", "barrier", 0.75)]
+    if scenario_id in ("S3", "S3b"):
+        obstacles = [obstacle("gate_left", "gate", 0.65, -0.34),
+                     obstacle("gate_right", "gate", 0.65, 0.34)]
+        if scenario_id == "S3b":
+            obstacles.append(obstacle("opening_blocker", "barrier", 0.65))
+    return {
+        "scenario_id": scenario_id, "entry_speed_mps": {"value": 0.35},
+        "route": {"length_m": {"value": length}, "waypoints": [pose(0), pose(length / 2), pose(length)]},
+        "obstacles": obstacles,
+    }
+
+
 def _engine(scenario_id="S1", purpose="diagnostic", root_hash=""):
-    scenario = _yaml(CONFIG / "scenarios" / f"{scenario_id}.yaml")
+    scenario = _test_scene(scenario_id)
+    decision = _yaml(CONFIG / "development/decision.yaml")
+    # Pin the distances used by the hysteresis and avoidance tests.
+    decision["thresholds"]["caution_distance_multiple_d_stop"]["value"] = 2.0
+    decision["thresholds"]["avoidance_distance_multiple_d_stop"]["value"] = 1.5
+    decision["thresholds"]["turn_speed_cap_mps"]["value"] = 0.35
     profile = {
         "vehicle_profile": _yaml(CONFIG / "rc_vehicle_reference.yaml"),
         "vehicle_geometry": _yaml(CONFIG / "vehicle_geometry.yaml"),
     }
     return DecisionEngine(
-        decision=_yaml(CONFIG / "decision.yaml"),
+        decision=decision,
         profile=profile,
         scenario=scenario,
         trigger_matrix=_yaml(CONFIG / "trigger_matrix.yaml"),

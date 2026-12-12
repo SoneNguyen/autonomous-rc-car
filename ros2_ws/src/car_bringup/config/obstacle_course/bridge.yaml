@@ -1,6 +1,4 @@
 # Obstacle course ROS/Gazebo sensor and command paths for the obstacle_course world.
-# The SetEntityPose service bridge is started by obstacle_course.launch.py at
-# /world/obstacle_course/set_pose@ros_gz_interfaces/srv/SetEntityPose.
 # Only the safe-drive controller bridges a vehicle command to Gazebo.
 - ros_topic_name: /model/gazebo_truck/cmd_vel
   gz_topic_name: /model/gazebo_truck/cmd_vel
@@ -60,6 +58,7 @@
   qos_profile: CLOCK
 
 - ros_topic_name: /camera/labels
+  lazy: true
   gz_topic_name: /model/gazebo_truck/sensors/front_camera_segmentation/labels_map
   ros_type_name: sensor_msgs/msg/Image
   gz_type_name: gz.msgs.Image

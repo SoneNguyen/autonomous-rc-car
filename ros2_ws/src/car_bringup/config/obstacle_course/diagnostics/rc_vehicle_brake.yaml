@@ -3,12 +3,12 @@ scenario_id: rc_vehicle_brake
 seed: 78001
 run_purpose: diagnostic
 world:
-  source_path: simulation/worlds/obstacle_condensed.sdf
+  source_path: simulation/worlds/lane_circuit.sdf
   generated_output: artifacts/obstacle-course/dynamics/rc_vehicle_brake_world.sdf
   world_name: obstacle_course
   transform: remove research target includes and use a plain local ground/road visual while preserving
     the RC include, physics, and sensor plugins
-  source_sha256: e39393a1d8a0e1e8898397bcd47bf082396924fb483c4ff0b7e064457729fcd0
+  source_sha256: 8f739fdc077c6215ed258f19c08c2e159e5954d8f2a86f1552795d192ad7b6d8
 vehicle:
   entity: gazebo_truck
   initial_pose:

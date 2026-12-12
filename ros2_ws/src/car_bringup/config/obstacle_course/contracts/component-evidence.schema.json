@@ -193,7 +193,16 @@
             ],
             "properties": {
               "classifier": {
-                "const": "hsv"
+                "enum": ["hsv", "lane_forest"]
+              },
+              "lane": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["shape", "marking"],
+                "properties": {
+                  "shape": {"enum": ["straight", "left", "right", "unknown"]},
+                  "marking": {"enum": ["solid", "dashed", "unknown"]}
+                }
               },
               "objects": {
                 "type": "array",
@@ -202,6 +211,9 @@
                 }
               }
             },
+            "if": {"properties": {"classifier": {"const": "lane_forest"}}},
+            "then": {"required": ["lane"], "properties": {"objects": {"maxItems": 0}}},
+            "else": {"not": {"required": ["lane"]}},
             "additionalProperties": false
           }
         }

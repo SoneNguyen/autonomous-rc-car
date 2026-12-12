@@ -27,11 +27,8 @@ setup(
             "decision_node = car_decision.decision_node:main",
             "planner_intent_adapter = car_decision.planner_intent_adapter:main",
             "controller_request_adapter = car_decision.controller_request_adapter:main",
-            "vehicle_visual_overlay = car_decision.vehicle_visual_overlay:main",
             "manual_twist_adapter = car_decision.manual_twist_adapter:main",
-            "fault_gate_node = car_decision.fault_gate_node:main",
             "run_logger = car_decision.run_logger:main",
-            "dashboard_node = car_decision.dashboard_node:main",
         ],
     },
 )

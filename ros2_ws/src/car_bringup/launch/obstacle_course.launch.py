@@ -1,4 +1,4 @@
-"""Launch a fixed-seed RC obstacle-course scenario and behavior demo."""
+"""Launch the indoor RC lane circuit."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import subprocess
 import sys
 import uuid
 
-from ament_index_python.packages import get_package_share_directory
+from ament_index_python.packages import get_package_prefix, get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import (
     DeclareLaunchArgument,
@@ -18,6 +18,7 @@ from launch.actions import (
     OpaqueFunction,
     RegisterEventHandler,
     SetEnvironmentVariable,
+    Shutdown,
     TimerAction,
 )
 from launch.event_handlers import OnProcessStart
@@ -25,6 +26,7 @@ from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 import yaml
 
+from car_bringup.rendering import server_environment, wslg_render_environment
 from car_bringup.runtime import harmonic_version
 
 
@@ -32,7 +34,7 @@ def _repository_root(package_share: Path) -> Path:
     source_file = Path(__file__).resolve()
     candidates = (Path.cwd(), source_file.parent, *source_file.parents, package_share, *package_share.parents)
     for candidate in candidates:
-        if (candidate / "simulation/worlds/obstacle_condensed.sdf").is_file():
+        if (candidate / "simulation/worlds/lane_circuit.sdf").is_file():
             return candidate
     raise RuntimeError("repository root not found; keep the checkout on the WSL Linux filesystem")
 
@@ -44,7 +46,6 @@ def _launch_obstacle_course_setup(context, *_args, **_kwargs):
     supplied_decision_config = LaunchConfiguration("decision_config").perform(context).strip()
     run_purpose = LaunchConfiguration("run_purpose").perform(context).strip().lower()
     headless = LaunchConfiguration("headless").perform(context).strip().lower()
-    dashboard_enabled = LaunchConfiguration("dashboard").perform(context).strip().lower()
     supplied_world = LaunchConfiguration("world_path").perform(context).strip()
     supplied_run_id = LaunchConfiguration("run_id").perform(context).strip()
     supplied_seed = LaunchConfiguration("seed").perform(context).strip()
@@ -53,50 +54,26 @@ def _launch_obstacle_course_setup(context, *_args, **_kwargs):
     configured_root = LaunchConfiguration("frozen_inputs_root_sha256").perform(context).strip()
     if control not in {"manual", "autonomous"}:
         raise RuntimeError("control must be manual or autonomous")
-    if run_purpose not in {"diagnostic", "development", "demonstration"}:
-        raise RuntimeError("run_purpose must be diagnostic, development, or demonstration")
+    if run_purpose != "development":
+        raise RuntimeError("The lane circuit requires run_purpose:=development")
     if headless not in {"true", "false"}:
         raise RuntimeError("headless must be true or false")
-    if dashboard_enabled not in {"true", "false"}:
-        raise RuntimeError("dashboard must be true or false")
-    if not scenario_id or Path(scenario_id).name != scenario_id:
-        raise RuntimeError("scenario must be a tracked obstacle-course scenario ID such as S1")
+    if scenario_id != "lane_circuit":
+        raise RuntimeError("Only lane_circuit is active. Previous maps are in archive/.")
 
     package_share = Path(get_package_share_directory("car_bringup"))
     repo = _repository_root(package_share)
-    config_root = (repo / "ros2_ws/src/car_bringup/config/obstacle_course").resolve()
-    scenario_root = (config_root / "scenarios").resolve()
-    development_scenario_root = (config_root / "development/scenarios").resolve()
-    scenario_path = (
-        (repo / supplied_scenario_config).resolve()
-        if supplied_scenario_config
-        else (scenario_root / f"{scenario_id}.yaml").resolve()
-    )
-    is_development_scenario = scenario_path.is_relative_to(development_scenario_root)
-    if (
-        (not scenario_path.is_relative_to(scenario_root) and not is_development_scenario)
-        or not scenario_path.is_file()
-    ):
-        raise RuntimeError(f"unknown obstacle-course scenario {scenario_id!r}")
+    config_root = repo / "ros2_ws/src/car_bringup/config/obstacle_course/development"
+    scenario_path = config_root / "scenarios/lane_circuit.yaml"
+    decision_config_path = config_root / "decision.yaml"
+    if supplied_scenario_config and (repo / supplied_scenario_config).resolve() != scenario_path:
+        raise RuntimeError("Only the active lane_circuit.yaml can be launched")
+    if supplied_decision_config and (repo / supplied_decision_config).resolve() != decision_config_path:
+        raise RuntimeError("Use the lane circuit development decision.yaml")
     scenario = yaml.safe_load(scenario_path.read_text(encoding="utf-8"))
-    if scenario.get("scenario_id") != scenario_id or scenario_path.stem != scenario_id:
-        raise RuntimeError("scenario ID must match the selected scenario config")
-    decision_config_path = (
-        (repo / supplied_decision_config).resolve()
-        if supplied_decision_config
-        else (config_root / "decision.yaml").resolve()
-    )
-    development_config_root = (config_root / "development").resolve()
-    is_development_decision = decision_config_path.is_relative_to(development_config_root)
-    if (
-        decision_config_path != (config_root / "decision.yaml").resolve()
-        and not is_development_decision
-    ) or not decision_config_path.is_file():
-        raise RuntimeError("decision_config must be the production config or a development config")
-    if is_development_scenario != is_development_decision:
-        raise RuntimeError("development scenarios must use a development decision config, and vice versa")
-    if is_development_scenario and run_purpose != "development":
-        raise RuntimeError("development configs require run_purpose:=development")
+    model_dir = repo / "artifacts/obstacle-course/lane-model"
+    if not all((model_dir / f"{name}.xml.gz").is_file() for name in ("shape", "marking")):
+        raise RuntimeError("Train the lane classifiers first with python3 tools/train_lane_model.py")
 
     rc = yaml.safe_load(
         (repo / "ros2_ws/src/car_bringup/config/rc_vehicle.yaml").read_text(encoding="utf-8")
@@ -122,20 +99,14 @@ def _launch_obstacle_course_setup(context, *_args, **_kwargs):
         if frozen_root and frozen_root != manifest.get("root_sha256"):
             raise RuntimeError("configured frozen root does not match the input manifest")
         frozen_root = str(manifest["root_sha256"])
-    if run_purpose == "demonstration" and (not input_manifest or not frozen_root):
-        raise RuntimeError("demonstration runs require a verified input_manifest")
-    world_path = (
-        repo / "artifacts/obstacle-course/worlds" / f"{scenario_id}.sdf"
-        if not supplied_world else Path(supplied_world).expanduser().resolve()
-    )
-    if not supplied_world:
-        subprocess.run([
-            sys.executable, str(repo / "tools/generate_obstacle_course_world.py"),
-            "--scenario-config", str(scenario_path), "--output", str(world_path),
-            "--run-purpose", run_purpose,
-        ], cwd=repo, check=True)
-    elif not world_path.is_relative_to((repo / "artifacts/obstacle-course/worlds").resolve()):
-        raise RuntimeError("world_path must be inside artifacts/obstacle-course/worlds")
+    world_path = repo / "artifacts/obstacle-course/worlds/lane_circuit.sdf"
+    if supplied_world and Path(supplied_world).expanduser().resolve() != world_path:
+        raise RuntimeError("Only the generated lane circuit world is supported")
+    subprocess.run([
+        sys.executable, str(repo / "tools/generate_obstacle_course_world.py"),
+        "--scenario-config", str(scenario_path), "--output", str(world_path),
+        "--run-purpose", run_purpose,
+    ], cwd=repo, check=True)
     if not world_path.is_file():
         raise RuntimeError(f"generated world is missing: {world_path}")
 
@@ -150,25 +121,7 @@ def _launch_obstacle_course_setup(context, *_args, **_kwargs):
     subprocess.run([
         sys.executable, str(repo / "tools/validate_obstacle_course_config.py"), "--all",
     ], cwd=repo, check=True)
-    subprocess.run([
-        sys.executable, str(repo / "tools/fetch_obstacle_course_assets.py"), "--lock",
-        str(repo / "ros2_ws/src/car_bringup/config/obstacle_course/research_vehicle.lock.yaml"),
-        "--output", str(repo / "artifacts/obstacle-course/assets"), "--verify-only",
-    ], cwd=repo, check=True)
-    subprocess.run([
-        sys.executable, str(repo / "tools/fetch_obstacle_course_assets.py"), "--lock",
-        str(repo / "ros2_ws/src/car_bringup/config/obstacle_course/research_assets.lock.yaml"),
-        "--output", str(repo / "artifacts/obstacle-course/assets"), "--verify-only",
-    ], cwd=repo, check=True)
-    subprocess.run([
-        sys.executable, str(repo / "tools/fetch_obstacle_course_assets.py"), "--lock",
-        str(repo / "ros2_ws/src/car_bringup/config/obstacle_course/assets.lock.yaml"),
-        "--output", str(repo / "artifacts/obstacle-course/assets"), "--verify-only",
-    ], cwd=repo, check=True)
-    resource_roots = [
-        repo / "simulation/models",
-        repo / "artifacts/obstacle-course/assets/models",
-    ]
+    resource_roots = [repo / "simulation/models"]
     inherited = os.environ.get("GZ_SIM_RESOURCE_PATH", "")
     resource_path = os.pathsep.join(
         [*(str(path) for path in resource_roots), inherited]
@@ -181,13 +134,41 @@ def _launch_obstacle_course_setup(context, *_args, **_kwargs):
     sdf_environment["GZ_SIM_RESOURCE_PATH"] = resource_path
     sdf_environment["SDF_PATH"] = sdf_path
     subprocess.run(["gz", "sdf", "-k", str(world_path)], cwd=repo, env=sdf_environment, check=True)
-    gz_args = ["sim", "--force-version", harmonic_version(), "-v", "3", "-r", "--seed", str(simulation_seed)]
-    if headless == "true":
+    gz_common = ["gz", "sim", "--force-version", harmonic_version(), "-v", "3"]
+    gz_args = [*gz_common, "-r", "--seed", str(simulation_seed)]
+    gpu_env = wslg_render_environment()
+    gui_actions = []
+    if gpu_env:
+        # Even without a window, use WSLg GLX for GPU camera and lidar.
+        # OGRE's headless EGL path falls back to software on WSLg.
+        gz_args.append("-s")
+        gui_actions.append(LogInfo(msg=f"WSLg adapter: {gpu_env['MESA_D3D12_DEFAULT_ADAPTER_NAME']}"))
+    elif headless == "true":
         gz_args.extend(["-s", "--headless-rendering"])
+    if headless != "true":
+        config = os.environ.get("RC_GUI_CONFIG") or str(package_share / "gui/circuit.config")
+        gui_args = ["--gui-config", config]
+        plugins = str(Path(get_package_prefix("car_bringup")) / "lib/car_bringup")
+        for key in ("GZ_GUI_PLUGIN_PATH", "GZ_SIM_GUI_PLUGIN_PATH"):
+            gui_actions.append(SetEnvironmentVariable(
+                key, os.pathsep.join(filter(None, (plugins, os.environ.get(key))))))
+        if gpu_env:
+            # Concurrent D3D12 initialization in forked processes can cause
+            # Qt to lose its GLX context. Start a separate client after OGRE.
+            window = ExecuteProcess(
+                cmd=[*gz_common, "-g", *gui_args], additional_env=gpu_env,
+                cwd=str(repo), output="screen", emulate_tty=True,
+                on_exit=Shutdown(reason="Gazebo window closed"),
+            )
+            gui_actions.append(TimerAction(period=3.0, actions=[window]))
+        else:
+            gz_args.extend(gui_args)
     gz_args.append(str(world_path))
-    # Keep Gazebo in this launch's process group. Detaching with `setsid` leaves
-    # the GUI child rendering after Ctrl+C and can pin a CPU core in WSLg.
-    gazebo = ExecuteProcess(cmd=["gz", *gz_args], cwd=str(repo), output="screen", emulate_tty=True)
+    gazebo = ExecuteProcess(
+        cmd=gz_args, additional_env=server_environment(gpu_env),
+        cwd=str(repo), output="screen", emulate_tty=True,
+        on_exit=Shutdown(reason="Gazebo server stopped"),
+    )
 
     config_share = Path(get_package_share_directory("car_bringup")) / "config/obstacle_course"
     bridge_path = config_share / "bridge.yaml"
@@ -200,25 +181,12 @@ def _launch_obstacle_course_setup(context, *_args, **_kwargs):
         parameters=[{"config_file": str(bridge_path), "use_sim_time": True}],
         prefix="setsid", output="screen",
     )
-    set_pose_bridge = Node(
-        package="ros_gz_bridge", executable="parameter_bridge", name="obstacle_course_set_pose_bridge",
-        arguments=["/world/obstacle_course/set_pose@ros_gz_interfaces/srv/SetEntityPose"],
-        prefix="setsid", output="screen",
-    )
     run_output_dir = Path(supplied_output).expanduser().resolve() if supplied_output else (
         repo / "artifacts/obstacle-course/runs" / run_id
     )
     runs_root = (repo / "artifacts/obstacle-course/runs").resolve()
     if not run_output_dir.is_relative_to(runs_root):
         raise RuntimeError("run_output_dir must be inside artifacts/obstacle-course/runs")
-    vehicle_visual = Node(
-        package="car_decision", executable="vehicle_visual_overlay", name="vehicle_visual_overlay",
-        parameters=[{
-            "use_sim_time": True,
-            "world_origin_z_m": 0.0675,
-            "world_pose_topic": "/vehicle/ground_truth_pose",
-        }], prefix="setsid", output="screen",
-    )
     if control == "manual":
         command_nodes = [Node(
             package="car_decision", executable="manual_twist_adapter", name="manual_twist_adapter",
@@ -294,28 +262,18 @@ def _launch_obstacle_course_setup(context, *_args, **_kwargs):
         parameters=[{"use_sim_time": True, "profile_path": str(repo / "ros2_ws/src/car_bringup/config/rc_vehicle.yaml")}],
         prefix="setsid", output="screen",
     )
+    camera_parameters = {**evidence_parameters, "lane_model_dir": str(model_dir)}
     evidence_nodes = [
         Node(package="car_decision", executable="lidar_evidence_node", name="lidar_evidence_node",
              parameters=[evidence_parameters], prefix="setsid", output="screen"),
         Node(package="car_decision", executable="camera_evidence_node", name="camera_evidence_node",
-             parameters=[evidence_parameters], prefix="setsid", output="screen"),
+             parameters=[camera_parameters], prefix="setsid", output="screen"),
         Node(package="car_decision", executable="imu_evidence_node", name="imu_evidence_node",
              parameters=[evidence_parameters], prefix="setsid", output="screen"),
         Node(package="car_decision", executable="odometry_evidence_node", name="odometry_evidence_node",
              parameters=[evidence_parameters], prefix="setsid", output="screen"),
         Node(package="car_decision", executable="contact_evidence_node", name="contact_evidence_node",
              parameters=[evidence_parameters], prefix="setsid", output="screen"),
-        Node(package="car_decision", executable="fault_gate_node", name="fault_gate_node",
-             parameters=[{
-                 "use_sim_time": True,
-                 "scenario_id": scenario_id,
-                 "scenario_path": str(scenario_path),
-                 "run_id": run_id,
-                 "run_purpose": run_purpose,
-                 "frozen_inputs_root_sha256": evidence_parameters["frozen_inputs_root_sha256"],
-                 "seed": simulation_seed,
-                 "pose_service": "/world/obstacle_course/set_pose",
-             }], prefix="setsid", output="screen"),
     ]
     run_logger = Node(
         package="car_decision", executable="run_logger", name="obstacle_course_run_logger",
@@ -330,16 +288,11 @@ def _launch_obstacle_course_setup(context, *_args, **_kwargs):
     )
     evidence_nodes.append(run_logger)
     evidence_nodes.extend(command_nodes)
-    if dashboard_enabled == "true":
-        evidence_nodes.append(Node(
-            package="car_decision", executable="dashboard_node", name="obstacle_course_dashboard",
-            parameters=[{"host": "127.0.0.1", "port": 8765}], prefix="setsid", output="screen",
-        ))
     start_bridge = RegisterEventHandler(OnProcessStart(target_action=gazebo, on_start=[bridge]))
     start_course_nodes = RegisterEventHandler(OnProcessStart(
         target_action=bridge,
         on_start=[TimerAction(period=1.0, actions=[
-            set_pose_bridge, sensor_tf, vehicle_visual, controller, *evidence_nodes
+            sensor_tf, controller, *evidence_nodes
         ])],
     ))
     return [
@@ -348,17 +301,17 @@ def _launch_obstacle_course_setup(context, *_args, **_kwargs):
         LogInfo(msg=f"Obstacle course {scenario_id} seed={simulation_seed} run_id={run_id} purpose={run_purpose} control={control}; controller is the only Gazebo command authority"),
         start_bridge,
         start_course_nodes,
+        *gui_actions,
         gazebo,
     ]
 
 
 def generate_launch_description():
     return LaunchDescription([
-        DeclareLaunchArgument("scenario", default_value="S0"),
-        DeclareLaunchArgument("headless", default_value="true"),
-        DeclareLaunchArgument("control", default_value="manual"),
-        DeclareLaunchArgument("run_purpose", default_value="diagnostic"),
-        DeclareLaunchArgument("dashboard", default_value="false"),
+        DeclareLaunchArgument("scenario", default_value="lane_circuit"),
+        DeclareLaunchArgument("headless", default_value="false"),
+        DeclareLaunchArgument("control", default_value="autonomous"),
+        DeclareLaunchArgument("run_purpose", default_value="development"),
         DeclareLaunchArgument("scenario_config", default_value=""),
         DeclareLaunchArgument("decision_config", default_value=""),
         DeclareLaunchArgument("run_id", default_value=""),

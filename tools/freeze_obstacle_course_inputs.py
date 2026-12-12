@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Hash the exact tracked sources and verified research assets used by P4."""
+"""Hash the circuit sources, local meshes and trained lane models."""
 
 from __future__ import annotations
 
@@ -12,25 +12,29 @@ import re
 import sys
 import uuid
 
-import yaml
+from generate_obstacle_course_world import BASE_WORLD, SCENARIO
 
 
 REPO = Path(__file__).resolve().parents[1]
 CONFIG = Path("ros2_ws/src/car_bringup/config/obstacle_course")
 CONTRACTS = Path("ros2_ws/src/car_bringup/config/obstacle_course/contracts")
-SCENARIO_IDS = ("S0", "S1", "S2", "S3", "S3b", "S4", "S5", "S6-lidar-drop", "S6-camera-drop", "S7")
 SCHEMA_NAMES = (
     "decision-config.schema.json", "trigger-matrix.schema.json", "component-evidence.schema.json",
     "decision-event.schema.json", "fault-event.schema.json", "frozen-inputs.schema.json",
     "planner-intent.schema.json", "scenario.schema.json", "run-report.schema.json",
 )
 RUNTIME_PATHS = (
-    Path("tools/fetch_obstacle_course_assets.py"), Path("tools/generate_obstacle_course_world.py"),
+    Path("tools/lane_circuit.py"), Path("tools/generate_obstacle_course_world.py"),
     Path("tools/build_obstacle_course_profile.py"), Path("tools/validate_obstacle_course_config.py"),
-    Path("tools/check_obstacle_course_sizing.py"),
+    Path("tools/train_lane_model.py"), Path("tools/score_lane_run.py"),
     Path("tools/freeze_obstacle_course_inputs.py"), Path("tools/verify_obstacle_course_inputs.py"),
     Path("tools/run_obstacle_course.py"),
     Path("ros2_ws/src/car_bringup/car_bringup/runtime.py"),
+    Path("ros2_ws/src/car_bringup/car_bringup/rendering.py"),
+    Path("ros2_ws/src/car_bringup/CMakeLists.txt"), Path("ros2_ws/src/car_bringup/package.xml"),
+    Path("ros2_ws/src/car_bringup/gui/SensorPanel.cc"), Path("ros2_ws/src/car_bringup/gui/SensorPanel.hh"),
+    Path("ros2_ws/src/car_bringup/gui/CircuitView.cc"), Path("ros2_ws/src/car_bringup/gui/CircuitView.qml"),
+    Path("ros2_ws/src/car_bringup/gui/CircuitView.qrc"), Path("ros2_ws/src/car_bringup/gui/circuit.config"),
     Path("ros2_ws/src/car_decision/setup.py"), Path("ros2_ws/src/car_decision/package.xml"),
     Path("ros2_ws/src/car_bringup/launch/obstacle_course.launch.py"),
     Path("ros2_ws/src/car_autonomy_nodes/car_autonomy_nodes/safe_drive_controller.py"),
@@ -39,12 +43,12 @@ NODE_PATHS = tuple(
     Path("ros2_ws/src/car_decision/car_decision") / name for name in (
         "evidence_common.py", "evidence_node_base.py", "lidar_evidence_node.py",
         "camera_evidence_node.py", "imu_evidence_node.py", "odometry_evidence_node.py",
-        "contact_evidence_node.py", "fault_gate_node.py", "decision_engine.py",
+        "contact_evidence_node.py", "lane_model.py", "decision_engine.py",
         "decision_node.py", "gate_corridor.py", "planner_intent_adapter.py",
         "controller_request_adapter.py", "run_logger.py",
     )
 )
-NODE_PATHS += (Path("ros2_ws/src/car_decision/car_decision/vehicle_visual_overlay.py"),)
+
 
 
 def root_hash_for_inputs(inputs: list[dict[str, str]]) -> str:
@@ -63,81 +67,25 @@ def root_hash_for_inputs(inputs: list[dict[str, str]]) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
-def _locked_asset_paths(lock_path: Path, cache_root: Path) -> list[Path]:
-    lock = yaml.safe_load((REPO / lock_path).read_text(encoding="utf-8"))
-    result: list[Path] = []
-    for asset in lock.get("assets", []):
-        if not asset.get("file_name", "").lower().endswith(".glb"):
-            continue
-        result.append(cache_root / "models/research" / asset["class_id"] / asset["asset_id"] / asset["file_name"])
-    return result
-
-
-def _locked_asset_hashes() -> dict[str, str]:
-    result = {}
-    for lock, cache in (
-        (Path("ros2_ws/src/car_bringup/config/obstacle_course/research_assets.lock.yaml"), Path("artifacts/obstacle-course/assets")),
-        (Path("ros2_ws/src/car_bringup/config/obstacle_course/research_vehicle.lock.yaml"), Path("artifacts/obstacle-course/assets")),
-        (Path("ros2_ws/src/car_bringup/config/obstacle_course/assets.lock.yaml"), Path("artifacts/obstacle-course/assets")),
-    ):
-        document = yaml.safe_load((REPO / lock).read_text(encoding="utf-8"))
-        for asset in document.get("assets", []):
-            if asset.get("file_name", "").lower().endswith(".glb"):
-                key = (cache / "models/research" / asset["class_id"] / asset["asset_id"] / asset["file_name"]).as_posix()
-                result[key] = asset["file_sha256"]
-            if asset.get("class_id") == "floor_texture":
-                directory = cache / "models/research/floors" / asset["asset_id"]
-                for name, digest in asset.get("members", {}).items():
-                    result[(directory / name).as_posix()] = digest
-    return result
-
-
 def collect_input_paths() -> list[Path]:
-    paths: set[Path] = {
-        Path("ros2_ws/src/car_bringup/config/rc_vehicle.yaml"),
-        Path("ros2_ws/src/car_bringup/config/obstacle_course/research_assets.lock.yaml"),
-        Path("ros2_ws/src/car_bringup/config/obstacle_course/research_vehicle.lock.yaml"),
-        Path("simulation/models/rc_car/model.sdf"), Path("simulation/models/rc_car/model.config"),
-        Path("simulation/worlds/obstacle_condensed.sdf"),
-        Path("ros2_ws/src/car_bringup/config/obstacle_course/rc_vehicle_reference.yaml"),
-        Path("artifacts/obstacle-course/dynamics/rc-vehicle-reference.json"),
-        Path("ros2_ws/src/car_bringup/config/obstacle_course/assets.lock.yaml"),
-        Path("ros2_ws/src/car_bringup/config/obstacle_course/bridge.yaml"),
-        Path("ros2_ws/src/car_bringup/config/obstacle_course/vehicle_geometry.yaml"),
-        Path("ros2_ws/src/car_bringup/config/obstacle_course/decision.yaml"),
-        Path("ros2_ws/src/car_bringup/config/obstacle_course/trigger_matrix.yaml"),
-        Path("ros2_ws/src/car_bringup/config/obstacle_course/scenarios/registry.yaml"),
-        *[CONFIG / "scenarios" / f"{scenario_id}.yaml" for scenario_id in SCENARIO_IDS],
-        *[Path("simulation/worlds/obstacle_course/fragments") / name for name in (
-            "barrier_red.sdf", "post_orange.sdf", "gate_blue.sdf", "gate_blocked.sdf", "generic_obstacle.sdf",
-        )],
-        *[CONTRACTS / name for name in SCHEMA_NAMES],
+    paths = {
+        BASE_WORLD, SCENARIO, CONFIG / "development/decision.yaml",
+        CONFIG / "trigger_matrix.yaml", CONFIG / "rc_vehicle_reference.yaml",
+        CONFIG / "vehicle_geometry.yaml", CONFIG / "bridge.yaml",
+        CONFIG.parent / "rc_vehicle.yaml",
+        Path("simulation/models/rc_car/model.sdf"),
+        Path("simulation/models/rc_car/circuit_suv.glb"),
+        Path("simulation/models/rc_car/circuit_scenery.glb"),
+        Path("artifacts/obstacle-course/lane-model/shape.xml.gz"),
+        Path("artifacts/obstacle-course/lane-model/marking.xml.gz"),
+        *(CONTRACTS / name for name in SCHEMA_NAMES),
         *RUNTIME_PATHS, *NODE_PATHS,
     }
-    for lock, cache in (
-        (Path("ros2_ws/src/car_bringup/config/obstacle_course/research_assets.lock.yaml"), Path("artifacts/obstacle-course/assets")),
-        (Path("ros2_ws/src/car_bringup/config/obstacle_course/research_vehicle.lock.yaml"), Path("artifacts/obstacle-course/assets")),
-        (Path("ros2_ws/src/car_bringup/config/obstacle_course/assets.lock.yaml"), Path("artifacts/obstacle-course/assets")),
-    ):
-        asset_paths = _locked_asset_paths(lock, cache)
-        paths.update(asset_paths)
-        if lock.name == "research_assets.lock.yaml":
-            document = yaml.safe_load((REPO / lock).read_text(encoding="utf-8"))
-            for asset in document.get("assets", []):
-                if not asset.get("file_name", "").lower().endswith(".glb"):
-                    continue
-                model_root = Path("simulation/models/research") / asset["class_id"] / asset["asset_id"]
-                for name in ("model.sdf", "model.config"):
-                    candidate = REPO / model_root / name
-                    if candidate.is_file():
-                        paths.add(model_root / name)
-    paths.update(map(Path, _locked_asset_hashes()))
-    return sorted(paths, key=lambda item: item.as_posix())
+    return sorted(paths)
 
 
 def create_manifest(paths: list[Path] | None = None) -> dict:
     entries = []
-    locked_assets = _locked_asset_hashes()
     for relative in (paths if paths is not None else collect_input_paths()):
         relative = Path(relative)
         source = (REPO / relative).resolve()
@@ -148,8 +96,6 @@ def create_manifest(paths: list[Path] | None = None) -> dict:
         if not source.is_file():
             raise FileNotFoundError(f"required frozen input is missing: {normalized}")
         digest = hashlib.sha256(source.read_bytes()).hexdigest()
-        if normalized in locked_assets and digest != locked_assets[normalized]:
-            raise ValueError(f"verified runtime asset does not match its source lock: {normalized}")
         entries.append({"path": normalized, "sha256": digest})
     entries.sort(key=lambda item: item["path"])
     root_hash = root_hash_for_inputs(entries)

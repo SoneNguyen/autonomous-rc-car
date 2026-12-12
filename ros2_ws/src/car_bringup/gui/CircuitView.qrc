@@ -1,0 +1,5 @@
+<RCC>
+  <qresource prefix="/CircuitView">
+    <file>CircuitView.qml</file>
+  </qresource>
+</RCC>

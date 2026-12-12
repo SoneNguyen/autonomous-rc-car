@@ -167,7 +167,7 @@ def validate_config_directory() -> dict:
     config_root = REPO / CONFIG
     profile_path = config_root / "rc_vehicle_reference.yaml"
     geometry_path = config_root / "vehicle_geometry.yaml"
-    decision_path = config_root / "decision.yaml"
+    decision_path = config_root / "development/decision.yaml"
     matrix_path = config_root / "trigger_matrix.yaml"
     profile = _load_yaml(profile_path)
     geometry = _load_yaml(geometry_path)
@@ -185,25 +185,12 @@ def validate_config_directory() -> dict:
     validate_instance("decision-config.schema.json", decision)
     validate_instance("trigger-matrix.schema.json", matrix)
 
-    scenarios_dir = config_root / "scenarios"
-    scenario_paths = sorted(scenarios_dir.glob("*.yaml")) if scenarios_dir.exists() else []
-    scenarios = []
-    for path in scenario_paths:
-        if path.name == "registry.yaml":
-            continue
-        scenario = _load_yaml(path)
-        validate_scenario_semantics(scenario)
-        if path.stem != scenario["scenario_id"]:
-            raise ContractValidationError(f"scenario file/name mismatch: {path.name} has id {scenario['scenario_id']}")
-        scenarios.append(scenario)
-
-    scenario_ids = [scenario["scenario_id"] for scenario in scenarios]
-    if len(scenario_ids) != len(set(scenario_ids)):
-        raise ContractValidationError("production scenario IDs must be unique")
+    from generate_obstacle_course_world import SCENARIO, load_tracked_scenario
+    scenario = load_tracked_scenario(SCENARIO)
     return {
         "profile_sha256": profile_sha,
-        "scenario_count": len(scenarios),
-        "scenario_ids": scenario_ids,
+        "scenario_count": 1,
+        "scenario_ids": [scenario["scenario_id"]],
     }
 
 
@@ -218,7 +205,7 @@ def main(argv=None) -> int:
             _schema(name)
         result = validate_config_directory()
         print(json.dumps(result, indent=2, sort_keys=True))
-        print(f"OBSTACLE COURSE CONFIG VALIDATION PASS ({result['scenario_count']} production scenarios)")
+        print(f"OBSTACLE COURSE CONFIG VALIDATION PASS ({result['scenario_count']} active scenario)")
         return 0
     except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError, yaml.YAMLError) as exc:
         print(f"validate_obstacle_course_config: {exc}", file=sys.stderr)
