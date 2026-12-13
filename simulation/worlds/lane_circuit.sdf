@@ -60,7 +60,7 @@
     <include>
       <uri>model://rc_car</uri>
       <name>gazebo_truck</name>
-      <pose>0 0 0.0675 0 0 0</pose>
+      <pose>0 -0.30 0.0675 0 0 0</pose>
       <plugin filename="gz-sim-pose-publisher-system" name="gz::sim::systems::PosePublisher">
         <publish_model_pose>true</publish_model_pose>
         <publish_link_pose>false</publish_link_pose>

@@ -17,7 +17,7 @@ from generate_obstacle_course_world import WorldGenerationError, build_world, lo
 from freeze_obstacle_course_inputs import collect_input_paths
 import run_obstacle_course as runner
 from lane_circuit import boundaries, centerlines
-from score_lane_run import SCENARIO, marking_at
+from score_lane_run import SCENARIO, divider_at, marking_at, world_route
 from train_lane_model import dataset, render_road
 from car_decision.lane_model import MODEL_NAMES, LaneModel, features
 
@@ -25,7 +25,8 @@ from car_decision.lane_model import MODEL_NAMES, LaneModel, features
 def test_streets_and_route_fit_between_the_painted_edges(tmp_path):
     path = tmp_path / "circuit.sdf"
     build_world(SCENARIO, path, run_purpose="development")
-    road = ET.parse(path).find(".//model[@name='course_road']/link")
+    world = ET.parse(path).find("world")
+    road = world.find("model[@name='course_road']/link")
     # Rasterize just the boundaries at 1 cm/pixel. Lane paint and crossings
     # are traversable. Keep clearance for the truck even while it rotates.
     surface = np.ones((1000, 1600), np.uint8)
@@ -52,8 +53,9 @@ def test_streets_and_route_fit_between_the_painted_edges(tmp_path):
         x, y = pixel(*point)
         return drivable[y, x] == 2
 
-    waypoints = yaml.safe_load(SCENARIO.read_text())["route"]["waypoints"]
-    route = [(p["x"]["value"], p["y"]["value"]) for p in waypoints]
+    route = [(x, y) for x, y, _ in world_route(yaml.safe_load(SCENARIO.read_text()))]
+    spawn = world.findtext("model[@name='gazebo_truck']/pose").split()
+    assert tuple(map(float, spawn[:2])) == pytest.approx(route[0])
     for line in [route, *(points for _, points in centerlines())]:
         for start, end in zip(line, line[1:]):
             for point in np.linspace(start, end, math.ceil(math.dist(start, end) / 0.05) + 1):
@@ -61,6 +63,37 @@ def test_streets_and_route_fit_between_the_painted_edges(tmp_path):
     # Six blocks, the roundabout island and the area beyond the perimeter.
     for point in [(0, 1.8), (3, 1.8), (8, 1.8), (0, 5.4), (3, 5.4), (8, 5.4), (10, 3.6), (-3.6, 0)]:
         assert not connected(point), point
+
+
+def test_right_lane_center_follows_each_direction_and_bend():
+    scenario = yaml.safe_load(SCENARIO.read_text())
+    route = list(world_route(scenario))
+    assert route[0] == pytest.approx((0, -0.30, 0))
+    length = sum(math.dist(a[:2], b[:2]) for a, b in zip(route, route[1:]))
+    assert length == pytest.approx(scenario["route"]["length_m"]["value"], abs=1e-6)
+
+    # Divider endpoints for the seven straight approaches in travel order.
+    straights = [((0, 0), (4.25, 0)), ((5.4, 1.15), (5.4, 2.45)),
+                 ((6.55, 3.6), (8.267949, 3.6)), ((10, 5.332051), (10, 5.55)),
+                 ((8.35, 7.2), (-0.85, 7.2)), ((-2.5, 5.55), (-2.5, 4.75)),
+                 ((-1.35, 3.6), (3.8, 3.6))]
+    straight_edges = [(a, b) for a, b in zip(route, route[1:]) if a[2] == b[2]]
+    assert len(straight_edges) == len(straights)
+    for (a, b), (start, end) in zip(straight_edges, straights):
+        dx, dy = np.subtract(end, start) / math.dist(start, end)
+        for point, divider in ((a, start), (b, end)):
+            assert np.subtract(point[:2], divider) == pytest.approx((0.30*dy, -0.30*dx), abs=2e-6)
+            assert divider_at(*point) == pytest.approx(divider, abs=2e-6)
+
+    # Left turns follow the outer lane, right turns the inner lane.
+    turns = [((4.25, 1.15), 1.45), ((6.55, 2.45), 0.85),
+             ((10-math.sqrt(3), 2.6), 0.70), ((10, 3.6), 1.30),
+             ((11, 3.6+math.sqrt(3)), 0.70), ((8.35, 5.55), 1.95),
+             ((-0.85, 5.55), 1.95), ((-1.35, 4.75), 1.45)]
+    for point in route:
+        if not any(point in edge for edge in straight_edges):
+            assert any(abs(math.dist(point[:2], center) - radius) < 2e-6
+                       for center, radius in turns), point
 
 
 def test_scoring_distinguishes_dash_gaps_from_unmarked_junctions():

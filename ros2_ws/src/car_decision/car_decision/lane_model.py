@@ -15,8 +15,9 @@ def features(road):
     """Pool paint locations and gaps from the 160 x 50 road crop."""
     paint = (road > 130).astype(np.float32)
     grid = cv2.resize(paint, (16, 10), interpolation=cv2.INTER_AREA)
-    # In the foreground, gaps in center paint are visible between the edges.
-    empty = ~paint[:, 24:136].any(axis=1)
+    # From the right lane the divider is left of the optical axis. Ignore
+    # the continuous right edge when measuring gaps between dashes.
+    empty = ~paint[:, :80].any(axis=1)
     gaps = [empty[start:].mean() for start in (10, 15, 20, 25)]
     return np.concatenate((grid.ravel(), gaps)).astype(np.float32)
 

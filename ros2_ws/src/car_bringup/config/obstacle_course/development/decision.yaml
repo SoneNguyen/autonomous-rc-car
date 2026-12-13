@@ -184,9 +184,9 @@ geometry:
       unit: L
       provenance: Initial short-horizon target distance for the RC scale.
     lookahead_max_multiple_L:
-      value: 3.5
+      value: 1.6
       unit: L
-      provenance: Initial upper target distance to remain within the condensed route.
+      provenance: Keep the pursuit target within the 0.70 m entry and exit curves.
     intent_validity_s:
       value: 0.2
       unit: s

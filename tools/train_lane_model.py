@@ -10,6 +10,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "ros2_ws/src/car_decision"))
 from car_decision.lane_model import MODEL_NAMES, features
+from lane_circuit import LANE_WIDTH, RIGHT_LANE_OFFSET
 
 
 def render_road(rng, shape, marking):
@@ -19,12 +20,12 @@ def render_road(rng, shape, marking):
     forward = focal * height / (np.arange(10.5, 60.5)[:, None] + rng.uniform(-1, 1))
     lateral = (79.5 - np.arange(160)) * forward / focal
     yaw = rng.uniform(-0.10, 0.10)
-    offset = rng.uniform(-0.085, 0.085)
+    offset = -RIGHT_LANE_OFFSET + rng.uniform(-0.055, 0.055)
     x = forward * np.cos(yaw) - lateral * np.sin(yaw)
     y = lateral * np.cos(yaw) + forward * np.sin(yaw) + offset
     if shape:
         # Mirror the bend, including the camera's displacement inside the turn.
-        radius = rng.uniform(1.12, 1.55)
+        radius = rng.uniform(1.0, 1.7)
         y = y * (1 if shape == 1 else -1) + rng.uniform(0, 0.08)
         distance = np.hypot(x, radius - y) - radius
         progress = radius * np.arctan2(x, radius - y)
@@ -32,7 +33,7 @@ def render_road(rng, shape, marking):
         distance, progress = y, x
 
     half_width = rng.uniform(0.014, 0.020)
-    edges = np.abs(np.abs(distance) - rng.uniform(0.48, 0.54)) < half_width
+    edges = np.abs(np.abs(distance) - LANE_WIDTH) < half_width
     center = np.abs(distance) < half_width
     if marking:
         period = rng.uniform(0.43, 0.53)

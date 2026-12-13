@@ -85,7 +85,14 @@ def target_drive(
         lookahead_min_multiple_L,
         min(lookahead_max_multiple_L, lookahead_multiple),
     )
-    target_x, target_y = route_point_at(waypoints, min(route_length, progress + lookahead))
+    # Pure pursuit measures its target from the rear axle. Gazebo reports
+    # the chassis midpoint, which cuts inside bends if used as the axle.
+    # Keep finish detection in the chassis frame used by route odometry.
+    rear_offset = wheelbase_m / 2.0
+    x -= rear_offset * math.cos(yaw)
+    y -= rear_offset * math.sin(yaw)
+    target_distance = min(route_length, progress - rear_offset + lookahead)
+    target_x, target_y = route_point_at(waypoints, target_distance)
     # A CAUTION label can occur briefly while the same obstacle's range moves
     # across the CAUTION/AVOID boundary. Preserve the active side target until
     # the decision engine explicitly clears it at RESUME.

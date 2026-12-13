@@ -1,6 +1,6 @@
 # Autonomous RC car · Indoor lane circuit
 
-A simulated RC SUV follows a 38.97 m route in Gazebo. Two OpenCV classifiers
+A simulated RC SUV follows a 40.85 m route in Gazebo. Two OpenCV classifiers
 read the road shape and center line from the front camera. ROS 2 uses
 waypoints and odometry for steering. Gazebo shows the camera predictions
 and live sensor readings alongside the 3D view.
@@ -97,8 +97,9 @@ colcon --log-base ros2_ws/log build --symlink-install \
 python3 tools/train_lane_model.py
 ```
 
-Train once per checkout and again after changing the classifier or training
-data. Rebuild after ROS package changes. If switching from the old map, move
+Train once per checkout. If upgrading from the centerline route, rerun
+`python3 tools/train_lane_model.py` for the new right-lane camera viewpoint.
+Rebuild after ROS package changes. If switching from the old map, move
 any existing `ros2_ws/build`, `ros2_ws/install` and `ros2_ws/log` directories
 aside before building to clear stale symlinks.
 
@@ -108,15 +109,18 @@ aside before building to clear stale symlinks.
 
 The 15.9 × 9.6 m circuit has two crossroads, five T-junctions, a three-exit
 roundabout, four crossings and three parking areas. The [demo route](assets/previews/lane-circuit.png)
-starts at the checkered line, takes the north exit of the roundabout and
-finishes on the central avenue. Signals stay green. The layout draws on the
+starts in the right lane, takes the north exit of the roundabout and
+finishes on the central avenue. Each lane is 0.60 m wide. The waypoints
+follow the middle of the right lane, 0.30 m to the right of the divider
+in the direction of travel. The controller computes steering from the rear axle and
+measures progress at the chassis center. Signals stay green. The layout draws on the
 [Bosch Future Mobility Challenge track](https://github.com/ECC-BFMC/Documentation/blob/master/source/racetrack/Track.svg)
 and its [road marking specifications](https://documentation.boschfuturemobility.com/data/racetrack/roadmarkings.html).
 
 <details>
 <summary>Vehicle, map files and rendering performance</summary>
 
-![RC SUV in Gazebo](assets/previews/lane-circuit-suv.png)
+![RC SUV turning left into the right lane at the junction](assets/previews/lane-circuit-suv.png)
 
 - Edit [waypoints and speed](ros2_ws/src/car_bringup/config/obstacle_course/development/scenarios/lane_circuit.yaml)
   and [road geometry](tools/lane_circuit.py) together. The generator fills
@@ -171,8 +175,10 @@ python3 -m pytest tools/tests ros2_ws/src/car_decision/test -q
 ```
 
 To evaluate a drive, run `python3 tools/score_lane_run.py <path-to-report.json>`
-with the report path printed by the runner. The scorer compares fresh samples
-with the route 0.75 m ahead. It excludes unmarked sections from paint accuracy.
+with the report path printed by the runner. The scorer reports mean, 95th percentile
+and maximum lateral error from the right-lane path. For camera evaluation,
+it checks the road shape 0.75 m ahead and the divider to the left of that
+point. It excludes unmarked sections from paint accuracy.
 At intersections, several exits may be visible and the classifier has no
 junction class. Completing the route tests waypoint tracking independently
 of classification accuracy.

@@ -10,7 +10,7 @@ from pathlib import Path
 import numpy as np
 import yaml
 
-from lane_circuit import centerlines
+from lane_circuit import RIGHT_LANE_OFFSET, centerlines
 
 
 SCENARIO = (Path(__file__).resolve().parents[1] / "ros2_ws/src/car_bringup/config"
@@ -44,18 +44,31 @@ def marking_at(x, y, lines):
     return None
 
 
+def world_route(scenario):
+    """Convert vehicle-relative waypoints to the same frame as the road paint."""
+    ox, oy, yaw = (scenario["start_pose"][k]["value"] for k in ("x", "y", "yaw"))
+    c, s = math.cos(yaw), math.sin(yaw)
+    for point in scenario["route"]["waypoints"]:
+        x, y, heading = (point[k]["value"] for k in ("x", "y", "yaw"))
+        yield ox + c * x - s * y, oy + s * x + c * y, yaw + heading
+
+
+def divider_at(x, y, yaw):
+    """The divider is half a lane to the driver's left."""
+    return x - RIGHT_LANE_OFFSET * math.sin(yaw), y + RIGHT_LANE_OFFSET * math.cos(yaw)
+
+
 def score(run_dir):
-    waypoints = yaml.safe_load(SCENARIO.read_text())["route"]["waypoints"]
+    route = list(world_route(yaml.safe_load(SCENARIO.read_text())))
+    xs, ys, headings = zip(*route)
     lines = list(centerlines())
-    xs = [p["x"]["value"] for p in waypoints]
-    ys = [p["y"]["value"] for p in waypoints]
     distances = [0.0]
     segments = []
     length = 0
-    for start, end in zip(waypoints, waypoints[1:]):
-        length += math.hypot(*(end[k]["value"] - start[k]["value"] for k in ("x", "y")))
+    for start, end in zip(route, route[1:]):
+        length += math.dist(start[:2], end[:2])
         distances.append(length)
-        turn = end["yaw"]["value"] - start["yaw"]["value"]
+        turn = end[2] - start[2]
         shape = "straight"
         if turn:
             shape = "left" if turn > 0 else "right"
@@ -75,7 +88,8 @@ def score(run_dir):
         # Continue along the final straight when the camera sees past the finish.
         x = np.interp(ahead, distances, xs) + max(0, ahead - length)
         y = np.interp(ahead, distances, ys)
-        marking = marking_at(x, y, lines)
+        yaw = np.interp(ahead, distances, headings)
+        marking = marking_at(*divider_at(x, y, yaw), lines)
         lane = sample["lane"]
         shape_hits += lane["shape"] == shape
         if marking is not None:
@@ -85,6 +99,15 @@ def score(run_dir):
     if not total:
         raise ValueError("No fresh camera frames overlap the odometry log")
     print(f"Route progress {max(progress):.2f} / {length:.2f} m")
+    # Project each measured chassis position onto the local lateral axis.
+    # Ignore any longitudinal overshoot when braking beyond the last point.
+    poses = [sample["world_pose"] for _, sample in odom]
+    dx = np.array([pose["x_m"] for pose in poses]) - np.interp(progress, distances, xs)
+    dy = np.array([pose["y_m"] for pose in poses]) - np.interp(progress, distances, ys)
+    heading = np.interp(progress, distances, headings)
+    errors = np.abs(dy * np.cos(heading) - dx * np.sin(heading)) * 100
+    print(f"Right-lane center error (cm) mean {errors.mean():.2f}, "
+          f"p95 {np.percentile(errors, 95):.2f}, max {errors.max():.2f}")
     print(f"Shape matches {shape_hits}/{total} ({shape_hits/total:.1%})")
     if marked:
         print(f"Marking matches {marking_hits}/{marked} ({marking_hits/marked:.1%})")

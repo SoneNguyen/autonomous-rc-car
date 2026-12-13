@@ -211,3 +211,20 @@ def test_route_completion_commands_zero_speed_and_target_bounds_are_enforced():
             {"speed_mps": float("nan"), "steering_angle_rad": 0.0, "valid_until_ns": 10},
             max_speed_mps=1.0, max_steering_angle_rad=0.45, now_ns=9,
         )
+
+
+@pytest.mark.parametrize("side", [-1, 1])
+def test_pursuit_tracks_a_tight_arc_from_the_rear_axle(side):
+    # The rear axle is at the arc's tangent point, heading along +X.
+    # The model pose lies half a wheelbase farther forward.
+    radius, wheelbase = 0.70, 0.27
+    arc = [{"x": radius * math.sin(i / 100),
+            "y": side * radius * (1 - math.cos(i / 100))}
+           for i in range(151)]
+    drive = target_drive(
+        pose={"x_m": wheelbase / 2, "y_m": 0, "yaw_rad": 0}, intent=_intent(),
+        route={"waypoints": arc, "length_m": radius * 1.5},
+        vehicle_width_m=0.225, vehicle_length_m=0.38, wheelbase_m=wheelbase,
+        entry_speed_mps=0.35, now_ns=1_000_000_000, lookahead_max_multiple_L=1.6,
+    )
+    assert drive["steering_angle_rad"] == pytest.approx(side * math.atan(wheelbase / radius), abs=1e-4)

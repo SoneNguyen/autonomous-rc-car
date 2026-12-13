@@ -9,6 +9,11 @@ import cv2
 import numpy as np
 
 
+# Each half of the 1.20 m road carries one direction of traffic.
+LANE_WIDTH = 0.60
+RIGHT_LANE_OFFSET = LANE_WIDTH / 2
+
+
 def arc(x, y, radius, start, end):
     """Sample an arc, including both tangent points."""
     points = []
@@ -209,16 +214,17 @@ def road_mesh():
             stripe(local(-0.16, offset), local(0.16, offset), 0.067)
         stripe(local(-0.32, -0.55), local(-0.32, -0.04), 0.05)
 
-    for y in (-0.24, 0.24):
+    start_y = -RIGHT_LANE_OFFSET
+    for y in (start_y - 0.24, start_y + 0.24):
         stripe((-0.5, y), (0.28, y))
-    stripe((-0.5, -0.24), (-0.5, 0.24))
+    stripe((-0.5, start_y - 0.24), (-0.5, start_y + 0.24))
 
     # A checkerboard spans the start lane just beyond the staging box.
     for row in range(6):
         for col in range(7):
             if (row + col) % 2 == 0:
                 x = 0.36 + row * 0.065
-                y = -0.495 + col * 0.065
+                y = start_y + (col - 3) * 0.065
                 stripe((x, y), (x + 0.06, y), 0.065)
 
     return "\n".join(obj) + "\n"

@@ -366,6 +366,8 @@
       <right_steering_joint>front_right_steering_joint</right_steering_joint>
       <kingpin_width>0.2</kingpin_width>
       <steering_limit>0.50414051869</steering_limit>
+      <!-- Let the steering follow the lane through rapid changes of curvature. -->
+      <steer_p_gain>10.0</steer_p_gain>
       <wheel_base>0.27</wheel_base>
       <wheel_separation>0.2</wheel_separation>
       <wheel_radius>0.033</wheel_radius>
