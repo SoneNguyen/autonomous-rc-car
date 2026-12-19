@@ -1,0 +1,33 @@
+    1  sudo apt update
+    2  sudo apt install -y git build-essential ros-jazzy-ros-base   ros-jazzy-ros-gz-sim ros-jazzy-ros-gz-bridge ros-jazzy-ackermann-msgs   ros-jazzy-cv-bridge ros-jazzy-tf2-ros ros-jazzy-vision-msgs   qtbase5-dev qtdeclarative5-dev libqt5svg5   python3-colcon-common-extensions python3-rosdep python3-opencv   python3-numpy python3-pytest python3-yaml python3-jsonschema
+    3  test -f /etc/ros/rosdep/sources.list.d/20-default.list || sudo rosdep init
+    4  rosdep update --rosdistro jazzy
+    5  sudo apt install software-properties-common
+    6  sudo add-apt-repository universe
+    7  sudo apt update && sudo apt install curl -y
+    8  export ROS_APT_SOURCE_VERSION=$(curl -fsSL -o /dev/null -w '%{url_effective}' https://github.com/ros-infrastructure/ros-apt-source/releases/latest | awk -F/ '{print $NF}')
+    9  curl -L -o /tmp/ros2-apt-source.deb "https://github.com/ros-infrastructure/ros-apt-source/releases/download/${ROS_APT_SOURCE_VERSION}/ros2-apt-source_${ROS_APT_SOURCE_VERSION}.$(. /etc/os-release && echo ${UBUNTU_CODENAME:-${VERSION_CODENAME}})_all.deb"
+   10  sudo dpkg -i /tmp/ros2-apt-source.deb
+   11  sudo apt install ros-jazzy-desktop
+   12  grep Suites /etc/apt/sources.list.d/ubuntu.sources
+   13  grep Suites: noble noble-updates noble-backports
+   14  sudo apt clean && sudo apt update && sudo apt full-upgrade -y
+   15  sudo apt update && sudo apt install ros-dev-tools
+   16  sudo apt update
+   17  sudo apt install -y git build-essential ros-jazzy-ros-base   ros-jazzy-ros-gz-sim ros-jazzy-ros-gz-bridge ros-jazzy-ackermann-msgs   ros-jazzy-cv-bridge ros-jazzy-tf2-ros ros-jazzy-vision-msgs   qtbase5-dev qtdeclarative5-dev libqt5svg5   python3-colcon-common-extensions python3-rosdep python3-opencv   python3-numpy python3-pytest python3-yaml python3-jsonschema
+   18  test -f /etc/ros/rosdep/sources.list.d/20-default.list || sudo rosdep init
+   19  rosdep update --rosdistro jazzy
+   20  source /opt/ros/jazzy/setup.bash
+   21  rosdep install --from-paths ros2_ws/src --ignore-src -r -y
+   22  colcon --log-base ros2_ws/log build --symlink-install   --base-paths ros2_ws/src --build-base ros2_ws/build --install-base ros2_ws/install
+   23  python3 tools/train_lane_model.py
+   24  ls -l
+   25  pwd
+   26  git clone https://github.com/SoneNguyen/autonomous-rc-car.git ~/src/gz-ws
+   27  cd ~/src/gz-ws
+   28  source /opt/ros/jazzy/setup.bash
+   29  rosdep install --from-paths ros2_ws/src --ignore-src -r -y
+   30  colcon --log-base ros2_ws/log build --symlink-install   --base-paths ros2_ws/src --build-base ros2_ws/build --install-base ros2_ws/install
+   31  python3 tools/train_lane_model.py
+   32  script session.log
+   33  history > commands_only.txt

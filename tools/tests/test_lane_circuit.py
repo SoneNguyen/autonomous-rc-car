@@ -34,7 +34,7 @@ def test_streets_and_route_fit_between_the_painted_edges(tmp_path):
     def pixel(x, y):
         return round((x + 3.7) * 100), round((y + 1.2) * 100)
 
-    assert len(road.findall("visual")) == 2
+    assert len(road.findall("visual")) == 1
     mat_path = tmp_path / road.findtext("visual[@name='asphalt']/geometry/mesh/uri")
     assert "usemtl paint" in mat_path.read_text()
     assert (tmp_path / "lane_mat.mtl").is_file()
@@ -60,8 +60,8 @@ def test_streets_and_route_fit_between_the_painted_edges(tmp_path):
         for start, end in zip(line, line[1:]):
             for point in np.linspace(start, end, math.ceil(math.dist(start, end) / 0.05) + 1):
                 assert connected(point), point
-    # Six blocks, the roundabout island and the area beyond the perimeter.
-    for point in [(0, 1.8), (3, 1.8), (8, 1.8), (0, 5.4), (3, 5.4), (8, 5.4), (10, 3.6), (-3.6, 0)]:
+    # The infield island and the area beyond the perimeter.
+    for point in [(3.5, 2.5), (-3.6, 0)]:
         assert not connected(point), point
 
 
@@ -72,11 +72,8 @@ def test_right_lane_center_follows_each_direction_and_bend():
     length = sum(math.dist(a[:2], b[:2]) for a, b in zip(route, route[1:]))
     assert length == pytest.approx(scenario["route"]["length_m"]["value"], abs=1e-6)
 
-    # Divider endpoints for the seven straight approaches in travel order.
-    straights = [((0, 0), (4.25, 0)), ((5.4, 1.15), (5.4, 2.45)),
-                 ((6.55, 3.6), (8.267949, 3.6)), ((10, 5.332051), (10, 5.55)),
-                 ((8.35, 7.2), (-0.85, 7.2)), ((-2.5, 5.55), (-2.5, 4.75)),
-                 ((-1.35, 3.6), (3.8, 3.6))]
+    # Divider endpoints for the two straight approaches in travel order.
+    straights = [((0.0, 0.0), (7.0, 0.0)), ((7.0, 5.0), (0.0, 5.0))]
     straight_edges = [(a, b) for a, b in zip(route, route[1:]) if a[2] == b[2]]
     assert len(straight_edges) == len(straights)
     for (a, b), (start, end) in zip(straight_edges, straights):
@@ -85,11 +82,8 @@ def test_right_lane_center_follows_each_direction_and_bend():
             assert np.subtract(point[:2], divider) == pytest.approx((0.30*dy, -0.30*dx), abs=2e-6)
             assert divider_at(*point) == pytest.approx(divider, abs=2e-6)
 
-    # Left turns follow the outer lane, right turns the inner lane.
-    turns = [((4.25, 1.15), 1.45), ((6.55, 2.45), 0.85),
-             ((10-math.sqrt(3), 2.6), 0.70), ((10, 3.6), 1.30),
-             ((11, 3.6+math.sqrt(3)), 0.70), ((8.35, 5.55), 1.95),
-             ((-0.85, 5.55), 1.95), ((-1.35, 4.75), 1.45)]
+    # Counterclockwise oval turns follow the outer lane (radius 2.80 m).
+    turns = [((7.0, 2.5), 2.80), ((0.0, 2.5), 2.80)]
     for point in route:
         if not any(point in edge for edge in straight_edges):
             assert any(abs(math.dist(point[:2], center) - radius) < 2e-6
@@ -98,10 +92,9 @@ def test_right_lane_center_follows_each_direction_and_bend():
 
 def test_scoring_distinguishes_dash_gaps_from_unmarked_junctions():
     lines = list(centerlines())
-    assert marking_at(2.7, 0, lines) == "dashed"
-    assert marking_at(5.4, 1.8, lines) == "solid"
-    assert marking_at(1.5, 3.6, lines) is None
-    assert marking_at(11, 3.6, lines) is None
+    assert marking_at(3.5, 0.0, lines) == "dashed"
+    assert marking_at(3.5, 5.0, lines) == "dashed"
+    assert marking_at(3.5, 2.5, lines) is None
 
 
 def test_circuit_uses_native_visual_and_isolates_lidar(tmp_path):
@@ -114,7 +107,7 @@ def test_circuit_uses_native_visual_and_isolates_lidar(tmp_path):
     assert base.findtext("sensor[@name='front_camera']/update_rate") == "15"
     mask = int(base.findtext("sensor[@name='front_lidar']/lidar/visibility_mask"))
     assert mask & 1
-    for source, name in [(base, "circuit_suv"), (world, "landscaping")]:
+    for source, name in [(base, "circuit_suv")]:
         visual = source.find(f".//visual[@name='{name}']")
         assert not (mask & int(visual.findtext("visibility_flags")))
         mesh = visual.findtext("geometry/mesh/uri").removeprefix("model://")

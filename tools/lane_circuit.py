@@ -1,4 +1,4 @@
-"""Indoor road network. Coordinates are in metres in the Gazebo world frame."""
+"""Indoor running-track loop. Coordinates are in metres in the Gazebo world frame."""
 
 import math
 import os
@@ -13,6 +13,13 @@ import numpy as np
 LANE_WIDTH = 0.60
 RIGHT_LANE_OFFSET = LANE_WIDTH / 2
 
+# Stadium (running-track) oval parameters: two 7.0 m straights connected by
+# 180-degree semicircles of centerline radius 2.50 m.
+STRAIGHT_START_X = 0.0
+STRAIGHT_END_X = 7.0
+TRACK_CENTER_Y = 2.5
+CENTERLINE_RADIUS = 2.5
+
 
 def arc(x, y, radius, start, end):
     """Sample an arc, including both tangent points."""
@@ -24,83 +31,21 @@ def arc(x, y, radius, start, end):
     return points
 
 
-def block(left, bottom, right, top, radii):
-    """Trace an island counterclockwise from its southeast corner."""
-    se, ne, nw, sw = radii
-    points = arc(right - se, bottom + se, se, -90, 0)
-    points += arc(right - ne, top - ne, ne, 0, 90)
-    points += arc(left + nw, top - nw, nw, 90, 180)
-    points += arc(left + sw, bottom + sw, sw, 180, 270)
+def _stadium_loop(radius):
+    """Trace a closed stadium oval counterclockwise from the bottom-left tangent."""
+    points = [(STRAIGHT_START_X, TRACK_CENTER_Y - radius)]
+    points += arc(STRAIGHT_END_X, TRACK_CENTER_Y, radius, -90, 90)
+    points += arc(STRAIGHT_START_X, TRACK_CENTER_Y, radius, 90, 270)
     return points + [points[0]]
 
 
 def centerlines():
-    """Road sections between junctions, shared by the renderer and scorer."""
-    for y, east, style in [(0, 5.4, "dashed"), (3.6, 5.4, "solid"), (7.2, 6.8, "dashed")]:
-        west_end, east_end = (-1.65, 8.2) if y == 3.6 else (-0.85, 8.35)
-        yield style, [(west_end, y), (0.65, y)]
-        yield "solid" if y == 7.2 else "dashed", [(2.35, y), (east - 0.85, y)]
-        yield style, [(east + 0.85, y), (east_end, y)]
-    yield "solid", [(-2.5, 1.65), (-2.5, 2.75)]
-    yield "solid", [(-2.5, 4.45), (-2.5, 5.55)]
-    for x in (1.5, 5.4):
-        yield "solid", [(x, 0.85), (x, 2.75)]
-    yield "dashed", [(1.5, 4.45), (1.5, 6.35)]
-    yield "solid", chicane(0)
-    for x, y, angle, style in [
-        (8.35, 1.65, -90, "solid"), (8.35, 5.55, 0, "dashed"),
-        (-0.85, 5.55, 90, "solid"), (-0.85, 1.65, 180, "dashed")
-    ]:
-        yield style, arc(x, y, 1.65, angle, angle + 90)
-
-
-def chicane(offset):
-    """Offset the north connector normal to its two reverse curves."""
-    points = []
-    for i in range(25):
-        t = i / 24
-        angle = math.pi * t
-        dx = 0.7 * math.pi * math.sin(angle)
-        scale = offset / math.hypot(dx, 2.1)
-        points.append((6.1 - 0.7 * math.cos(angle) + scale * 2.1,
-                       4.35 + 2.1 * t - scale * dx))
-    return points
-
-
-def roundabout_edges():
-    """Tangent fillets between the three approaches and the 1 m radius ring."""
-    # The entry and ring paths both have radius 1 m. Their centres form
-    # equilateral triangles with the roundabout's centre at (10, 3.6).
-    reach = math.sqrt(3)
-    south = arc(10 - reach, 2.6, 0.4, 90, 30)
-    south += arc(10, 3.6, 1.6, 210, 240)
-    south += arc(9, 3.6 - reach, 0.4, 60, 0)
-    north = [(x, 7.2 - y) for x, y in south]
-    outside = arc(11, 3.6 - reach, 0.4, 180, 120)
-    outside += arc(10, 3.6, 1.6, -60, 60)
-    outside += arc(11, 3.6 + reach, 0.4, -120, -180)
-    return south, north, outside
-
-
-def islands():
-    # Separate the six blocks by 1.2 m of road.
-    south, north, _ = roundabout_edges()
-    yield block(-1.9, 0.6, 0.9, 3, (0.55, 0.55, 0.55, 1.05))
-    yield block(2.1, 0.6, 4.8, 3, (0.55, 0.55, 0.55, 0.55))
-    lower_east = arc(8.35, 1.65, 1.05, -90, 0) + south[::-1]
-    lower_east += arc(6.55, 2.45, 0.55, 90, 180) + arc(6.55, 1.15, 0.55, 180, 270)
-    yield lower_east + [lower_east[0]]
-    yield block(-1.9, 4.2, 0.9, 6.6, (0.55, 0.55, 1.05, 0.55))
-
-    # The upper two islands share the staggered connector's curved edges.
-    west = arc(4.65, 4.35, 0.15, -90, 0) + chicane(-0.6)
-    west += arc(6.05, 6.45, 0.15, 0, 90)
-    west += arc(2.65, 6.05, 0.55, 90, 180) + arc(2.65, 4.75, 0.55, 180, 270)
-    yield west + [west[0]]
-    east = north + arc(8.35, 5.55, 1.05, 0, 90)
-    east += arc(7.55, 6.45, 0.15, 90, 180) + chicane(0.6)[::-1]
-    east += arc(6.15, 4.35, 0.15, 180, 270)
-    yield east + [east[0]]
+    """Road sections around the loop, shared by the renderer and scorer."""
+    r = CENTERLINE_RADIUS
+    yield "dashed", [(STRAIGHT_START_X, 0.0), (STRAIGHT_END_X, 0.0)]
+    yield "dashed", arc(STRAIGHT_END_X, TRACK_CENTER_Y, r, -90, 90)
+    yield "dashed", [(STRAIGHT_END_X, 2 * r), (STRAIGHT_START_X, 2 * r)]
+    yield "dashed", arc(STRAIGHT_START_X, TRACK_CENTER_Y, r, 90, 270)
 
 
 def paint_segments(points, dashed):
@@ -123,19 +68,15 @@ def paint_segments(points, dashed):
 
 
 def boundaries():
-    _, _, outside = roundabout_edges()
-    perimeter = arc(8.35, 1.65, 2.25, -90, 0) + outside
-    perimeter += arc(8.35, 5.55, 2.25, 0, 90)
-    perimeter += arc(-0.85, 5.55, 2.25, 90, 180) + arc(-0.85, 1.65, 2.25, 180, 270)
-    perimeter.append(perimeter[0])
-    return [perimeter, arc(10, 3.6, 0.4, 0, 360), *islands()]
-
-
-PARKING = [(-1.1, 3, -1, 3), (2.75, 6.6, -1, 5), (6.7, 0.6, 1, 3)]
+    """Outer perimeter and inner infield island separated by 1.20 m of road."""
+    return [
+        _stadium_loop(CENTERLINE_RADIUS + LANE_WIDTH),
+        _stadium_loop(CENTERLINE_RADIUS - LANE_WIDTH),
+    ]
 
 
 def paint_road():
-    """Bake the asphalt, pavement, grass and parking pads into one texture."""
+    """Bake the asphalt, concrete curbs, and infield grass into one texture."""
     scale = 250
     rng = np.random.default_rng(87002)
     width, height = round(15.9 * scale), round(9.6 * scale)
@@ -145,7 +86,7 @@ def paint_road():
         return round((x + 3.7) * scale), round((8.4 - y) * scale)
 
     image = np.full((height, width, 3), (64, 60, 54), np.uint8)
-    # Pebbled asphalt, pale concrete paths, paired curb stones and planted beds.
+    # Pebbled asphalt, pale concrete paths, paired curb stones and planted infield.
     outlines = [np.array([pixel(p) for p in line], np.int32) for line in boundaries()]
     for i, outline in enumerate(outlines):
         mask = np.zeros((height, width), np.uint8)
@@ -158,15 +99,6 @@ def paint_road():
         if i:
             image[distance > 49] = (95, 118, 102)
             image[distance > 54] = (62, 103, 73)
-
-    for x, y, direction, count in PARKING:
-        cv2.rectangle(image, pixel((x - .045, y)), pixel((x + .48 * count + .045, y + direction * .81)),
-                      (87, 82, 74), -1)
-        for i in range(count):
-            cx = x + .48 * i + .24
-            cy = y + direction * .62
-            cv2.rectangle(image, pixel((cx - .13, cy - .025)), pixel((cx + .13, cy + .025)),
-                          (51, 180, 229), -1)
 
     grain = rng.normal(0, 6, (height, width)).astype(np.int16)
     for channel in range(3):
@@ -197,23 +129,6 @@ def road_mesh():
         for start, end in paint_segments(points, style == "dashed"):
             stripe(start, end)
 
-    for x, y, direction, count in PARKING:
-        for i in range(count + 1):
-            bx = x + i * 0.48
-            stripe((bx, y), (bx, y + direction * 0.75), 0.024)
-        stripe((x, y + direction * 0.75), (bx, y + direction * 0.75), 0.024)
-
-    for x, y, angle in [(0.35, 3.6, 0), (5.4, 2.45, 90), (7.9, 7.2, 180), (1.5, 6.04, 90)]:
-        c, s = math.cos(math.radians(angle)), math.sin(math.radians(angle))
-
-        def local(u, v):
-            return x + c * u - s * v, y + s * u + c * v
-
-        for i in range(9):
-            offset = (i - 4) * 0.125
-            stripe(local(-0.16, offset), local(0.16, offset), 0.067)
-        stripe(local(-0.32, -0.55), local(-0.32, -0.04), 0.05)
-
     start_y = -RIGHT_LANE_OFFSET
     for y in (start_y - 0.24, start_y + 0.24):
         stripe((-0.5, y), (0.28, y))
@@ -224,7 +139,7 @@ def road_mesh():
         for col in range(7):
             if (row + col) % 2 == 0:
                 x = 0.36 + row * 0.065
-                y = start_y + (col - 3) * 0.065
+                y = start_y - 0.195 + col * 0.065
                 stripe((x, y), (x + 0.06, y), 0.065)
 
     return "\n".join(obj) + "\n"
@@ -253,29 +168,3 @@ def build_mat(world, output_dir):
         <cast_shadows>false</cast_shadows>
         <geometry><mesh><uri>lane_mat.obj</uri></mesh></geometry>
       </visual>"""))
-    road.append(ET.fromstring("""
-      <visual name="landscaping">
-        <visibility_flags>2</visibility_flags>
-        <geometry><mesh><uri>model://rc_car/circuit_scenery.glb</uri></mesh></geometry>
-      </visual>"""))
-    # Fixed green signals mark the approaches. They have no collision geometry.
-    for i, (x, y, yaw) in enumerate([(0.6, 4.5, 0), (4.45, 4.55, 90), (2.3, 6.4, 90), (7.57, 6.39, 180)]):
-        signal = ET.SubElement(world, "model", name=f"signal_{i}")
-        ET.SubElement(signal, "static").text = "true"
-        ET.SubElement(signal, "pose").text = f"{x} {y} 0 0 0 {math.radians(yaw)}"
-        link = ET.SubElement(signal, "link", name="post")
-        for part, pose, size, color in [
-            ("base", "0 0 0.015", "0.12 0.12 0.03", "0.09 0.09 0.09"),
-            ("pole", "0 0 0.14", "0.025 0.025 0.28", "0.15 0.15 0.15"),
-            ("housing", "0 0 0.34", "0.055 0.09 0.2", "0.02 0.02 0.02"),
-            ("red", "-0.03 0 0.40", "0.01 0.044 0.044", "0.14 0.04 0.04"),
-            ("amber", "-0.03 0 0.34", "0.01 0.044 0.044", "0.14 0.1 0.03"),
-            ("green", "-0.03 0 0.28", "0.01 0.044 0.044", "0.05 0.95 0.28"),
-        ]:
-            visual = ET.SubElement(link, "visual", name=part)
-            ET.SubElement(visual, "pose").text = pose + " 0 0 0"
-            box = ET.SubElement(ET.SubElement(visual, "geometry"), "box")
-            ET.SubElement(box, "size").text = size
-            material = ET.SubElement(visual, "material")
-            for tag in ("ambient", "diffuse"):
-                ET.SubElement(material, tag).text = color + " 1"
