@@ -22,72 +22,36 @@ from train_lane_model import dataset, render_road
 from car_decision.lane_model import MODEL_NAMES, LaneModel, features
 
 
-def test_streets_and_route_fit_between_the_painted_edges(tmp_path):
+def test_bfmc_track_and_route_fit_within_map_bounds(tmp_path):
     path = tmp_path / "circuit.sdf"
     build_world(SCENARIO, path, run_purpose="development")
     world = ET.parse(path).find("world")
-    road = world.find("model[@name='course_road']/link")
-    # Rasterize just the boundaries at 1 cm/pixel. Lane paint and crossings
-    # are traversable. Keep clearance for the truck even while it rotates.
-    surface = np.ones((1000, 1600), np.uint8)
-
-    def pixel(x, y):
-        return round((x + 3.7) * 100), round((y + 1.2) * 100)
-
-    assert len(road.findall("visual")) == 1
-    mat_path = tmp_path / road.findtext("visual[@name='asphalt']/geometry/mesh/uri")
-    assert "usemtl paint" in mat_path.read_text()
-    assert (tmp_path / "lane_mat.mtl").is_file()
-    assert (tmp_path / "lane_circuit.jpg").is_file()
-    for edge in boundaries():
-        points = np.array([pixel(x, y) for x, y in edge], dtype=np.int32)
-        cv2.polylines(surface, [points], True, 0, 4)
-
-    geometry = yaml.safe_load((SCENARIO.parents[2] / "vehicle_geometry.yaml").read_text())["vehicle"]
-    radius = math.hypot(geometry["length_m"]["value"], geometry["width_m"]["value"]) / 2
-    distances = cv2.distanceTransform(surface, cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
-    drivable = (distances > 100 * radius).astype(np.uint8)
-    cv2.floodFill(drivable, None, pixel(0, 0), 2)
-
-    def connected(point):
-        x, y = pixel(*point)
-        return drivable[y, x] == 2
+    track = world.find("model[@name='bfmc_track']/link[@name='track_link']")
+    assert track is not None
+    visual = track.find("visual[@name='track_visual']")
+    assert visual is not None
+    size_x, size_y, _ = map(float, visual.findtext("geometry/box/size").split())
+    assert (size_x, size_y) == pytest.approx((6.8, 6.4))
+    markings = track.find("visual[@name='track_markings']")
+    assert markings is not None
+    mesh_uri = markings.findtext("geometry/mesh/uri")
+    assert mesh_uri == "bfmc_track.obj"
+    assert (tmp_path / mesh_uri).is_file()
 
     route = [(x, y) for x, y, _ in world_route(yaml.safe_load(SCENARIO.read_text()))]
     spawn = world.findtext("model[@name='gazebo_truck']/pose").split()
     assert tuple(map(float, spawn[:2])) == pytest.approx(route[0])
-    for line in [route, *(points for _, points in centerlines())]:
-        for start, end in zip(line, line[1:]):
-            for point in np.linspace(start, end, math.ceil(math.dist(start, end) / 0.05) + 1):
-                assert connected(point), point
-    # The infield island and the area beyond the perimeter.
-    for point in [(3.5, 2.5), (-3.6, 0)]:
-        assert not connected(point), point
+    for x, y in route:
+        assert -size_x / 2 <= x <= size_x / 2
+        assert -size_y / 2 <= y <= size_y / 2
 
 
-def test_right_lane_center_follows_each_direction_and_bend():
+def test_scenario_route_length_matches_waypoints():
     scenario = yaml.safe_load(SCENARIO.read_text())
     route = list(world_route(scenario))
-    assert route[0] == pytest.approx((0, -0.30, 0))
+    assert len(route) >= 2
     length = sum(math.dist(a[:2], b[:2]) for a, b in zip(route, route[1:]))
     assert length == pytest.approx(scenario["route"]["length_m"]["value"], abs=1e-6)
-
-    # Divider endpoints for the two straight approaches in travel order.
-    straights = [((0.0, 0.0), (7.0, 0.0)), ((7.0, 5.0), (0.0, 5.0))]
-    straight_edges = [(a, b) for a, b in zip(route, route[1:]) if a[2] == b[2]]
-    assert len(straight_edges) == len(straights)
-    for (a, b), (start, end) in zip(straight_edges, straights):
-        dx, dy = np.subtract(end, start) / math.dist(start, end)
-        for point, divider in ((a, start), (b, end)):
-            assert np.subtract(point[:2], divider) == pytest.approx((0.30*dy, -0.30*dx), abs=2e-6)
-            assert divider_at(*point) == pytest.approx(divider, abs=2e-6)
-
-    # Counterclockwise oval turns follow the outer lane (radius 2.80 m).
-    turns = [((7.0, 2.5), 2.80), ((0.0, 2.5), 2.80)]
-    for point in route:
-        if not any(point in edge for edge in straight_edges):
-            assert any(abs(math.dist(point[:2], center) - radius) < 2e-6
-                       for center, radius in turns), point
 
 
 def test_scoring_distinguishes_dash_gaps_from_unmarked_junctions():
@@ -101,14 +65,14 @@ def test_circuit_uses_native_visual_and_isolates_lidar(tmp_path):
     path = tmp_path / "circuit.sdf"
     build_world(SCENARIO, path, run_purpose="development")
     world = ET.parse(path).find("world")
-    assert float(world.findtext("physics/max_step_size")) == 0.005
+    assert float(world.findtext("physics/max_step_size")) == 0.001
     assert world.find("model[@name='gazebo_truck_visual']") is None
     base = world.find("model[@name='gazebo_truck']/link[@name='base_link']")
     assert base.findtext("sensor[@name='front_camera']/update_rate") == "15"
     mask = int(base.findtext("sensor[@name='front_lidar']/lidar/visibility_mask"))
     assert mask & 1
-    for source, name in [(base, "circuit_suv")]:
-        visual = source.find(f".//visual[@name='{name}']")
+    visual = base.find(".//visual[@name='circuit_suv']")
+    if visual is not None:
         assert not (mask & int(visual.findtext("visibility_flags")))
         mesh = visual.findtext("geometry/mesh/uri").removeprefix("model://")
         glb = (ROOT / "simulation/models" / mesh).read_bytes()

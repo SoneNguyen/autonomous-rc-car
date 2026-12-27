@@ -44,7 +44,7 @@ def project_route(waypoints: list[dict[str, Any]], x: float, y: float) -> tuple[
         ratio = max(0.0, min(1.0, ((x - start[0]) * dx + (y - start[1]) * dy) / length_sq))
         px, py = start[0] + ratio * dx, start[1] + ratio * dy
         distance = math.hypot(x - px, y - py)
-        if distance < best[0]:
+        if distance + 1e-6 < best[0]:
             best = (distance, traveled + ratio * length, math.atan2(dy, dx))
         traveled += length
     return best[1], best[2], best[0]

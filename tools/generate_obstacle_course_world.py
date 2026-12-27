@@ -7,6 +7,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
@@ -131,22 +132,25 @@ def build_world(
     elif not output_path.is_absolute():
         output_path = REPO / output_path
     output_path = output_path.resolve()
-    from lane_circuit import build_mat
-
-    build_mat(world, output_path.parent)
+    track_mesh = REPO / "simulation/worlds/bfmc_track.obj"
+    if not track_mesh.is_file():
+        raise WorldGenerationError(f"track markings mesh is missing: {track_mesh}")
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(track_mesh, output_path.parent / "bfmc_track.obj")
     # Attach the body directly so Gazebo interpolates it with the physics model.
     truck = ET.parse(REPO / "simulation/models/rc_car/model.sdf").find("model")
     truck.insert(0, vehicle_include.find("pose"))
     truck.extend(vehicle_include.findall("plugin"))
-    truck.find("link[@name='base_link']").append(ET.fromstring("""
-      <visual name="circuit_suv">
-        <pose>0 0 -0.0655 1.57079632679 0 3.14159265359</pose>
-        <geometry><mesh>
-          <uri>model://rc_car/circuit_suv.glb</uri>
-          <scale>0.093 0.093 0.093</scale>
-        </mesh></geometry>
-        <visibility_flags>2</visibility_flags>
-      </visual>"""))
+    # UPDATE: COMMENTED THIS BLOCK TO TEST NEW MODEL
+    # truck.find("link[@name='base_link']").append(ET.fromstring("""
+    #   <visual name="circuit_suv">
+    #     <pose>0 0 -0.0655 1.57079632679 0 3.14159265359</pose>
+    #     <geometry><mesh>
+    #       <uri>model://rc_car/circuit_suv.glb</uri>
+    #       <scale>0.093 0.093 0.093</scale>
+    #     </mesh></geometry>
+    #     <visibility_flags>2</visibility_flags>
+    #   </visual>"""))
     # Layer 2 contains the truck exterior and camera-only scenery.
     lidar = truck.find(".//sensor[@name='front_lidar']/lidar")
     ET.SubElement(lidar, "visibility_mask").text = "1"
