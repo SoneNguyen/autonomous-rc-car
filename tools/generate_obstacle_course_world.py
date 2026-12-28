@@ -85,6 +85,29 @@ def load_tracked_scenario(scenario_path: Path) -> dict:
     return scenario
 
 
+def load_runtime_scenario(scenario_path: Path) -> dict:
+    """Load either the tracked scenario or a generated planned scenario in artifacts/."""
+    source = scenario_path if scenario_path.is_absolute() else REPO / scenario_path
+    source = source.resolve()
+    artifacts_cfg = (REPO / "artifacts/obstacle-course/config").resolve()
+    if source == (REPO / SCENARIO).resolve():
+        return load_tracked_scenario(source)
+    if not source.is_relative_to(artifacts_cfg):
+        raise WorldGenerationError(f"Only {SCENARIO} or generated scenarios in artifacts/obstacle-course/config/ are active.")
+    try:
+        scenario = yaml.safe_load(source.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as exc:
+        raise WorldGenerationError(f"cannot load scenario {source}: {exc}") from exc
+    if not isinstance(scenario, dict):
+        raise WorldGenerationError("planned scenario must be a YAML mapping")
+    from validate_obstacle_course_config import validate_scenario_semantics
+    try:
+        validate_scenario_semantics(scenario)
+    except (ValueError, KeyError, TypeError) as exc:
+        raise WorldGenerationError(str(exc)) from exc
+    return scenario
+
+
 def _set_child_text(parent: ET.Element, tag: str, text: str) -> None:
     child = parent.find(tag)
     if child is None:
@@ -97,17 +120,67 @@ def _f(value: float) -> str:
     return format(float(value), ".12g")
 
 
+def _goal_marker_element(x: float, y: float, yaw: float) -> ET.Element:
+    """Create a visual-only, LiDAR-invisible ground marker for the auto-generated goal."""
+    return ET.fromstring(f"""
+    <model name="auto_goal_marker">
+      <static>true</static>
+      <pose>{_f(x)} {_f(y)} 0.003 0 0 {_f(yaw)}</pose>
+      <link name="goal_link">
+        <visual name="goal_disc">
+          <cast_shadows>false</cast_shadows>
+          <visibility_flags>2</visibility_flags>
+          <geometry>
+            <cylinder>
+              <radius>0.13</radius>
+              <length>0.002</length>
+            </cylinder>
+          </geometry>
+          <material>
+            <ambient>0.1 0.85 0.35 1</ambient>
+            <diffuse>0.1 0.9 0.35 1</diffuse>
+            <emissive>0.05 0.4 0.15 1</emissive>
+          </material>
+        </visual>
+        <visual name="goal_center">
+          <pose>0 0 0.0015 0 0 0</pose>
+          <cast_shadows>false</cast_shadows>
+          <visibility_flags>2</visibility_flags>
+          <geometry>
+            <cylinder>
+              <radius>0.055</radius>
+              <length>0.002</length>
+            </cylinder>
+          </geometry>
+          <material>
+            <ambient>0.95 0.95 0.95 1</ambient>
+            <diffuse>0.95 0.95 0.95 1</diffuse>
+          </material>
+        </visual>
+      </link>
+    </model>""")
+
+
 def build_world(
     scenario_path: Path,
     output_path: Path | None = None,
     *,
     run_purpose: str | None = None,
+    auto_plan: bool = False,
+    map_mode: str = "teacher",
+    random_start: bool = False,
+    plan_seed: int | None = None,
+    planned_scenario_output: Path | None = None,
+    plan_summary_output: Path | None = None,
+    plan_preview_output: Path | None = None,
 ) -> dict:
     scenario_source = scenario_path if scenario_path.is_absolute() else REPO / scenario_path
     scenario_source = scenario_source.resolve()
     scenario = load_tracked_scenario(scenario_source)
     if run_purpose not in (None, "development"):
         raise WorldGenerationError("The lane circuit requires development mode")
+    if map_mode not in {"teacher", "random"}:
+        raise WorldGenerationError("map_mode must be 'teacher' or 'random'")
     base_path = REPO / BASE_WORLD
     if not base_path.is_file():
         raise WorldGenerationError(f"base world is missing: {BASE_WORLD}")
@@ -125,33 +198,73 @@ def build_world(
     ), None)
     if vehicle_include is None:
         raise WorldGenerationError("base world is missing the gazebo_truck model include")
-    start = _pose(scenario["start_pose"], z=0.0675)
-    _set_child_text(vehicle_include, "pose", " ".join(_f(value) for value in (*start[:3], 0.0, 0.0, start[3])))
     if output_path is None:
         output_path = REPO / "artifacts/obstacle-course/worlds" / f"{scenario['scenario_id']}.sdf"
     elif not output_path.is_absolute():
         output_path = REPO / output_path
     output_path = output_path.resolve()
-    track_mesh = REPO / "simulation/worlds/bfmc_track.obj"
-    if not track_mesh.is_file():
-        raise WorldGenerationError(f"track markings mesh is missing: {track_mesh}")
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(track_mesh, output_path.parent / "bfmc_track.obj")
+
+    effective_seed = int(plan_seed) if plan_seed is not None else int(scenario["seed"])
+    target_mesh = output_path.parent / "bfmc_track.obj"
+    if map_mode == "random":
+        from random_track_generator import generate_random_track_obj
+        generate_random_track_obj(target_mesh, seed=effective_seed)
+    else:
+        track_mesh = REPO / "simulation/worlds/bfmc_track.obj"
+        if not track_mesh.is_file():
+            raise WorldGenerationError(f"track markings mesh is missing: {track_mesh}")
+        shutil.copy2(track_mesh, target_mesh)
+
+    plan_summary = None
+    goal_pose = None
+    if auto_plan or map_mode == "random" or random_start:
+        from map_path_planner import (
+            build_planned_scenario,
+            plan_route,
+            plan_to_summary_dict,
+            render_plan_preview,
+            scan_track_map,
+        )
+        from validate_obstacle_course_config import validate_scenario_semantics
+
+        scanned = scan_track_map(target_mesh)
+        base_start = _pose(scenario["start_pose"])
+        use_fixed_start = (not random_start) and (map_mode == "teacher")
+        plan = plan_route(
+            scanned,
+            seed=effective_seed,
+            random_start=not use_fixed_start,
+            start_pose_world=(base_start[0], base_start[1], base_start[3]) if use_fixed_start else None,
+        )
+        scenario = build_planned_scenario(scenario, plan, map_mode=map_mode)
+        validate_scenario_semantics(scenario)
+        goal_pose = plan.goal_pose
+        plan_summary = {
+            "map_mode": map_mode,
+            **plan_to_summary_dict(plan),
+        }
+        if planned_scenario_output is not None:
+            out_sc = planned_scenario_output if planned_scenario_output.is_absolute() else REPO / planned_scenario_output
+            out_sc.parent.mkdir(parents=True, exist_ok=True)
+            out_sc.write_text(yaml.safe_dump(scenario, sort_keys=False), encoding="utf-8")
+        if plan_summary_output is not None:
+            out_sum = plan_summary_output if plan_summary_output.is_absolute() else REPO / plan_summary_output
+            out_sum.parent.mkdir(parents=True, exist_ok=True)
+            out_sum.write_text(json.dumps(plan_summary, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        if plan_preview_output is not None:
+            out_prev = plan_preview_output if plan_preview_output.is_absolute() else REPO / plan_preview_output
+            render_plan_preview(scanned, plan, out_prev)
+
+    start = _pose(scenario["start_pose"], z=0.0675)
+    _set_child_text(vehicle_include, "pose", " ".join(_f(value) for value in (*start[:3], 0.0, 0.0, start[3])))
+    if goal_pose is not None:
+        world.append(_goal_marker_element(*goal_pose))
     # Attach the body directly so Gazebo interpolates it with the physics model.
     truck = ET.parse(REPO / "simulation/models/rc_car/model.sdf").find("model")
     truck.insert(0, vehicle_include.find("pose"))
     truck.extend(vehicle_include.findall("plugin"))
-    # UPDATE: COMMENTED THIS BLOCK TO TEST NEW MODEL
-    # truck.find("link[@name='base_link']").append(ET.fromstring("""
-    #   <visual name="circuit_suv">
-    #     <pose>0 0 -0.0655 1.57079632679 0 3.14159265359</pose>
-    #     <geometry><mesh>
-    #       <uri>model://rc_car/circuit_suv.glb</uri>
-    #       <scale>0.093 0.093 0.093</scale>
-    #     </mesh></geometry>
-    #     <visibility_flags>2</visibility_flags>
-    #   </visual>"""))
-    # Layer 2 contains the truck exterior and camera-only scenery.
+    # Layer 2 contains the truck exterior, goal marker, and camera-only scenery.
     lidar = truck.find(".//sensor[@name='front_lidar']/lidar")
     ET.SubElement(lidar, "visibility_mask").text = "1"
     world.remove(vehicle_include)
@@ -170,10 +283,11 @@ def build_world(
         Path("simulation/models/rc_car/circuit_scenery.glb"),
         Path("simulation/models/rc_car/model.sdf"),
     ]
-    return {
+    result = {
         "scenario_id": scenario["scenario_id"],
         "seed": scenario["seed"],
         "run_purpose": scenario["run_purpose"],
+        "map_mode": map_mode,
         "world_path": output_path.relative_to(REPO).as_posix() if output_path.is_relative_to(REPO) else str(output_path),
         "world_sha256": hashlib.sha256(payload).hexdigest(),
         "scenario_sha256": _sha256(scenario_source),
@@ -184,6 +298,9 @@ def build_world(
             for path in source_paths
         },
     }
+    if plan_summary is not None:
+        result["plan"] = plan_summary
+    return result
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -191,9 +308,27 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--scenario-config", type=Path, default=SCENARIO)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--run-purpose", choices=["development"])
+    parser.add_argument("--auto-plan", action="store_true")
+    parser.add_argument("--map-mode", choices=["teacher", "random"], default="teacher")
+    parser.add_argument("--random-start", action="store_true")
+    parser.add_argument("--seed", type=int)
+    parser.add_argument("--planned-scenario-output", type=Path)
+    parser.add_argument("--plan-summary-output", type=Path)
+    parser.add_argument("--plan-preview-output", type=Path)
     args = parser.parse_args(argv)
     try:
-        metadata = build_world(args.scenario_config, args.output, run_purpose=args.run_purpose)
+        metadata = build_world(
+            args.scenario_config,
+            args.output,
+            run_purpose=args.run_purpose,
+            auto_plan=args.auto_plan,
+            map_mode=args.map_mode,
+            random_start=args.random_start,
+            plan_seed=args.seed,
+            planned_scenario_output=args.planned_scenario_output,
+            plan_summary_output=args.plan_summary_output,
+            plan_preview_output=args.plan_preview_output,
+        )
     except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError) as exc:
         print(f"generate_obstacle_course_world: {exc}", file=sys.stderr)
         return 2

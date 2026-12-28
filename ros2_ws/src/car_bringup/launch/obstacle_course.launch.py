@@ -52,12 +52,21 @@ def _launch_obstacle_course_setup(context, *_args, **_kwargs):
     supplied_output = LaunchConfiguration("run_output_dir").perform(context).strip()
     input_manifest = LaunchConfiguration("input_manifest").perform(context).strip()
     configured_root = LaunchConfiguration("frozen_inputs_root_sha256").perform(context).strip()
+    auto_plan = LaunchConfiguration("auto_plan").perform(context).strip().lower()
+    map_mode = LaunchConfiguration("map_mode").perform(context).strip().lower()
+    random_start = LaunchConfiguration("random_start").perform(context).strip().lower()
     if control not in {"manual", "autonomous"}:
         raise RuntimeError("control must be manual or autonomous")
     if run_purpose != "development":
         raise RuntimeError("The lane circuit requires run_purpose:=development")
     if headless not in {"true", "false"}:
         raise RuntimeError("headless must be true or false")
+    if auto_plan not in {"true", "false"}:
+        raise RuntimeError("auto_plan must be true or false")
+    if map_mode not in {"teacher", "random"}:
+        raise RuntimeError("map_mode must be teacher or random")
+    if random_start not in {"true", "false"}:
+        raise RuntimeError("random_start must be true or false")
     if scenario_id != "lane_circuit":
         raise RuntimeError("Only lane_circuit is active. Previous maps are in archive/.")
 
@@ -102,18 +111,35 @@ def _launch_obstacle_course_setup(context, *_args, **_kwargs):
     world_path = repo / "artifacts/obstacle-course/worlds/lane_circuit.sdf"
     if supplied_world and Path(supplied_world).expanduser().resolve() != world_path:
         raise RuntimeError("Only the generated lane circuit world is supported")
-    subprocess.run([
+    use_auto_plan = auto_plan == "true" or map_mode == "random" or random_start == "true"
+    planned_scenario_path = repo / "artifacts/obstacle-course/config/planned_lane_circuit.yaml"
+    plan_summary_path = repo / "artifacts/obstacle-course/worlds/planned_route.json"
+    plan_preview_path = repo / "artifacts/obstacle-course/worlds/planned_route.png"
+    gen_cmd = [
         sys.executable, str(repo / "tools/generate_obstacle_course_world.py"),
         "--scenario-config", str(scenario_path), "--output", str(world_path),
         "--run-purpose", run_purpose,
-    ], cwd=repo, check=True)
+        "--map-mode", map_mode,
+        "--seed", str(simulation_seed),
+    ]
+    if use_auto_plan:
+        gen_cmd.extend([
+            "--auto-plan",
+            "--planned-scenario-output", str(planned_scenario_path),
+            "--plan-summary-output", str(plan_summary_path),
+            "--plan-preview-output", str(plan_preview_path),
+        ])
+    if random_start == "true":
+        gen_cmd.append("--random-start")
+    subprocess.run(gen_cmd, cwd=repo, check=True)
     if not world_path.is_file():
         raise RuntimeError(f"generated world is missing: {world_path}")
+    active_scenario_path = planned_scenario_path if use_auto_plan else scenario_path
 
     profile_output = repo / "artifacts/obstacle-course/config" / f"{scenario_id}.json"
     subprocess.run([
         sys.executable, str(repo / "tools/build_obstacle_course_profile.py"),
-        "--scenario-config", str(scenario_path), "--profile",
+        "--scenario-config", str(active_scenario_path), "--profile",
         str(repo / "ros2_ws/src/car_bringup/config/obstacle_course/rc_vehicle_reference.yaml"),
         "--decision-config", str(decision_config_path),
         "--output", str(profile_output), "--run-purpose", run_purpose,
@@ -206,7 +232,7 @@ def _launch_obstacle_course_setup(context, *_args, **_kwargs):
             package="car_decision", executable="decision_node", name="obstacle_course_decision",
             parameters=[{
                 "use_sim_time": True,
-                "scenario_path": str(scenario_path),
+                "scenario_path": str(active_scenario_path),
                 "decision_path": str(decision_config),
                 "profile_path": str(profile_output),
                 "sensor_profile_path": str(repo / "ros2_ws/src/car_bringup/config/rc_vehicle.yaml"),
@@ -220,7 +246,7 @@ def _launch_obstacle_course_setup(context, *_args, **_kwargs):
             package="car_decision", executable="planner_intent_adapter", name="planner_intent_adapter",
             parameters=[{
                 "use_sim_time": True,
-                "scenario_path": str(scenario_path),
+                "scenario_path": str(active_scenario_path),
                 "profile_path": str(profile_output),
                 "vehicle_geometry_path": str(geometry_config),
                 "decision_path": str(decision_config),
@@ -249,7 +275,7 @@ def _launch_obstacle_course_setup(context, *_args, **_kwargs):
     evidence_parameters = {
         "use_sim_time": True,
         "scenario_id": scenario_id,
-        "scenario_path": str(scenario_path),
+        "scenario_path": str(active_scenario_path),
         "decision_path": str(decision_config_path),
         "profile_path": str(profile_output),
         "sensor_profile_path": str(repo / "ros2_ws/src/car_bringup/config/rc_vehicle.yaml"),
@@ -295,10 +321,21 @@ def _launch_obstacle_course_setup(context, *_args, **_kwargs):
             sensor_tf, controller, *evidence_nodes
         ])],
     ))
+    plan_log = f"auto_plan={use_auto_plan} map_mode={map_mode} random_start={random_start}"
+    if use_auto_plan and plan_summary_path.is_file():
+        ps = json.loads(plan_summary_path.read_text(encoding="utf-8"))
+        sp = ps["start_pose_world"]
+        gp = ps["goal_pose_world"]
+        plan_log += (
+            f" start=({sp['x_m']:.2f},{sp['y_m']:.2f}) "
+            f"auto_goal=({gp['x_m']:.2f},{gp['y_m']:.2f}) "
+            f"length={ps['route_length_m']:.2f}m wpts={ps['waypoint_count']} "
+            f"crosswalks_on_route={len(ps.get('crosswalks_on_route', []))}"
+        )
     return [
         SetEnvironmentVariable("GZ_SIM_RESOURCE_PATH", resource_path),
         SetEnvironmentVariable("SDF_PATH", sdf_path),
-        LogInfo(msg=f"Obstacle course {scenario_id} seed={simulation_seed} run_id={run_id} purpose={run_purpose} control={control}; controller is the only Gazebo command authority"),
+        LogInfo(msg=f"Obstacle course {scenario_id} seed={simulation_seed} run_id={run_id} purpose={run_purpose} control={control} {plan_log}; controller is the only Gazebo command authority"),
         start_bridge,
         start_course_nodes,
         *gui_actions,
@@ -320,5 +357,8 @@ def generate_launch_description():
         DeclareLaunchArgument("input_manifest", default_value=""),
         DeclareLaunchArgument("frozen_inputs_root_sha256", default_value=""),
         DeclareLaunchArgument("world_path", default_value=""),
+        DeclareLaunchArgument("auto_plan", default_value="true"),
+        DeclareLaunchArgument("map_mode", default_value="teacher"),
+        DeclareLaunchArgument("random_start", default_value="false"),
         OpaqueFunction(function=_launch_obstacle_course_setup),
     ])

@@ -71,6 +71,8 @@ class OdometryEvidenceNode(EvidenceNode):
         self._truck_pose: dict[str, Any] | None = None
         self._wheel_origin: tuple[float, float, float] | None = None
         self._wheel_relative_origin: tuple[float, float, float] | None = None
+        self._last_progress_m = 0.0
+        self._last_progress_epoch = -1
         self._odom_subscription = self.create_subscription(
             Odometry, "/odom", self._on_odometry, qos_profile_sensor_data
         )
@@ -151,7 +153,19 @@ class OdometryEvidenceNode(EvidenceNode):
 
         speed = float(wheel["speed_mps"])
         stopping_distance = speed * speed / (2.0 * self._braking) + speed * self._latency
-        progress = min(self._length, route_progress(self._route, relative_x, relative_y))
+        if self._clock_epoch.epoch != self._last_progress_epoch:
+            self._last_progress_epoch = self._clock_epoch.epoch
+            self._last_progress_m = 0.0
+        progress = min(
+            self._length,
+            route_progress(
+                self._route,
+                relative_x,
+                relative_y,
+                progress_hint_m=self._last_progress_m,
+            ),
+        )
+        self._last_progress_m = max(self._last_progress_m, progress)
         stamp_ns = min(int(wheel["stamp_ns"]), int(truck["stamp_ns"]))
         self.record_sample(
             {

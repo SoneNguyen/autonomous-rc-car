@@ -76,6 +76,15 @@ class DecisionEngine:
         self.camera_clear_frames = 0
         self.last_camera_sample_seq: int | None = None
         self.camera_caution_ref: dict[str, Any] | None = None
+        self.crosswalk_seen_frames = 0
+        self.crosswalk_state = "idle"
+        self.crosswalk_yield_until_ns = 0
+        self.crosswalk_cross_start_progress_m = 0.0
+        self.crosswalk_cross_until_ns = 0
+        self.crosswalk_cooldown_progress_m = -1.0
+        self.crosswalk_cooldown_until_ns = 0
+        self.last_crosswalk_camera_seq: int | None = None
+        self.crosswalk_caution_ref: dict[str, Any] | None = None
         self.last_evaluation_key: str | None = None
         self.last_overruled_key: str | None = None
         self.clock_epoch = 0
@@ -182,6 +191,15 @@ class DecisionEngine:
             self.camera_clear_frames = 0
             self.last_camera_sample_seq = None
             self.camera_caution_ref = None
+            self.crosswalk_seen_frames = 0
+            self.crosswalk_state = "idle"
+            self.crosswalk_yield_until_ns = 0
+            self.crosswalk_cross_start_progress_m = 0.0
+            self.crosswalk_cross_until_ns = 0
+            self.crosswalk_cooldown_progress_m = -1.0
+            self.crosswalk_cooldown_until_ns = 0
+            self.last_crosswalk_camera_seq = None
+            self.crosswalk_caution_ref = None
             self.path_clear_scans = 0
             self.gate_clear_scans = 0
             self.last_gate_clear_scan_seq = None
@@ -288,6 +306,57 @@ class DecisionEngine:
             camera_caution_active = (
                 visual_range is not None and visual_range <= caution_dist
             ) or (self.current == "CAUTION" and self.camera_caution_latched)
+            route_prog = float(odom.get("route_progress_m", 0.0))
+            crosswalk_info = camera.get("crosswalk") if camera_valid and isinstance(camera.get("crosswalk"), dict) else None
+            if self.crosswalk_state == "yielding":
+                if int(now_ns) >= self.crosswalk_yield_until_ns:
+                    self.crosswalk_state = "crossing"
+                    self.crosswalk_cross_start_progress_m = route_prog
+                    self.crosswalk_cross_until_ns = int(now_ns) + 3_000_000_000
+                    self.crosswalk_cooldown_progress_m = route_prog + 1.0
+                    self.crosswalk_cooldown_until_ns = int(now_ns) + 5_000_000_000
+            elif self.crosswalk_state == "crossing":
+                if (
+                    (route_prog - self.crosswalk_cross_start_progress_m) >= 0.55
+                    or int(now_ns) >= self.crosswalk_cross_until_ns
+                ):
+                    self.crosswalk_state = "idle"
+                    self.crosswalk_seen_frames = 0
+                    self.crosswalk_caution_ref = None
+            elif crosswalk_info is not None:
+                in_cooldown = (
+                    route_prog < self.crosswalk_cooldown_progress_m
+                    or int(now_ns) < self.crosswalk_cooldown_until_ns
+                )
+                if not in_cooldown and camera_seq != self.last_crosswalk_camera_seq:
+                    self.last_crosswalk_camera_seq = camera_seq
+                    cw_det = bool(crosswalk_info.get("detected"))
+                    cw_dist = crosswalk_info.get("distance_m")
+                    cw_conf = float(crosswalk_info.get("confidence", 0.0))
+                    if cw_det and cw_conf >= 0.40 and cw_dist is not None and float(cw_dist) <= 1.25:
+                        self.crosswalk_seen_frames += 1
+                        self.crosswalk_caution_ref = self._ref(
+                            "camera",
+                            records,
+                            {
+                                "class": "crosswalk",
+                                "distance_m": float(cw_dist),
+                                "stripe_count": int(crosswalk_info.get("stripe_count", 0)),
+                            },
+                            "m",
+                        )
+                        if self.crosswalk_seen_frames >= 2:
+                            if self.crosswalk_state == "idle":
+                                self.crosswalk_state = "approach"
+                            if float(cw_dist) <= 0.65 and self.crosswalk_state == "approach":
+                                self.crosswalk_state = "yielding"
+                                self.crosswalk_yield_until_ns = int(now_ns) + 1_200_000_000
+                    else:
+                        self.crosswalk_seen_frames = 0
+                        if self.crosswalk_state == "approach":
+                            self.crosswalk_state = "yielding"
+                            self.crosswalk_yield_until_ns = int(now_ns) + 1_200_000_000
+            crosswalk_active = self.crosswalk_state in {"approach", "yielding", "crossing"}
             active_object_ahead = (
                 self.current in {"AVOID_LEFT", "AVOID_RIGHT", "CAUTION"}
                 and self._active_object_ahead(
@@ -300,6 +369,16 @@ class DecisionEngine:
                 desired, rule, reason = "STOP", "CONTACT_LATCH", "allowlisted non-ground contact latched a stop"
                 triggers = [self._ref("contact", records, contacts.get("contacts", []), "contact_pair")]
                 supporters = []
+            elif hazard_range is None and crosswalk_active and self.current not in {"AVOID_LEFT", "AVOID_RIGHT"}:
+                desired = "CAUTION"
+                if self.crosswalk_state == "yielding":
+                    rule = "CROSSWALK_YIELD"
+                    reason = "white crosswalk detected ahead; yielding briefly before crossing"
+                else:
+                    rule = "CROSSWALK_DETECTED"
+                    reason = "white crosswalk detected ahead; slowing for pedestrian crossing"
+                triggers = [self.crosswalk_caution_ref or self._ref("camera", records, {"class": "crosswalk"}, "m")]
+                supporters = [self._ref("odometry", records, d_stop, "d_stop_m")]
             elif hazard_range is None and camera_caution_active and self.current not in {"AVOID_LEFT", "AVOID_RIGHT"}:
                 # Camera may caution, but it cannot create an avoidance or stop.
                 desired, rule = "CAUTION", "CAMERA_CAUTION"
@@ -470,6 +549,8 @@ class DecisionEngine:
             "none"
         )
         speed_cap = _value(self.decision, "thresholds", "turn_speed_cap_mps") if desired in {"CAUTION", "AVOID_LEFT", "AVOID_RIGHT"} else _value(self.scenario, "entry_speed_mps") if desired in {"FOLLOW_ROUTE", "RESUME"} else 0.0
+        if desired == "CAUTION" and self.crosswalk_state in {"approach", "yielding", "crossing"}:
+            speed_cap = 0.0 if self.crosswalk_state == "yielding" else min(speed_cap, 0.20)
         margin_class = selected_class or ("conservative_lidar_only" if stale and "camera" in stale else "barrier")
         margin_multiple = _value(self.decision, "thresholds", "class_clearance_vehicle_width_multiple", margin_class)
         intent = {

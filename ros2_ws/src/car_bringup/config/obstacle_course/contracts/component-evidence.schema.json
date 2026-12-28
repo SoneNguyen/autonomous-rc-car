@@ -204,6 +204,17 @@
                   "marking": {"enum": ["solid", "dashed", "unknown"]}
                 }
               },
+              "crosswalk": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["detected", "confidence", "stripe_count", "distance_m"],
+                "properties": {
+                  "detected": {"type": "boolean"},
+                  "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+                  "stripe_count": {"type": "integer", "minimum": 0},
+                  "distance_m": {"type": ["number", "null"], "minimum": 0}
+                }
+              },
               "objects": {
                 "type": "array",
                 "items": {

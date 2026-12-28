@@ -31,22 +31,40 @@ def route_point_at(waypoints: list[dict[str, Any]], distance_m: float) -> tuple[
     return points[-1]
 
 
-def project_route(waypoints: list[dict[str, Any]], x: float, y: float) -> tuple[float, float, float]:
+def project_route(
+    waypoints: list[dict[str, Any]],
+    x: float,
+    y: float,
+    *,
+    progress_hint_m: float | None = None,
+    search_window_m: float = 2.2,
+) -> tuple[float, float, float]:
     points = [(float(value_of(item["x"])), float(value_of(item["y"]))) for item in waypoints]
-    traveled = 0.0
-    best = (float("inf"), 0.0, 0.0)
-    for start, end in zip(points, points[1:]):
-        dx, dy = end[0] - start[0], end[1] - start[1]
-        length_sq = dx * dx + dy * dy
-        length = math.sqrt(length_sq)
-        if length_sq <= 1e-12:
-            continue
-        ratio = max(0.0, min(1.0, ((x - start[0]) * dx + (y - start[1]) * dy) / length_sq))
-        px, py = start[0] + ratio * dx, start[1] + ratio * dy
-        distance = math.hypot(x - px, y - py)
-        if distance + 1e-6 < best[0]:
-            best = (distance, traveled + ratio * length, math.atan2(dy, dx))
-        traveled += length
+
+    def _search(lo: float | None, hi: float | None) -> tuple[float, float, float]:
+        traveled = 0.0
+        best = (float("inf"), 0.0, 0.0)
+        for start, end in zip(points, points[1:]):
+            dx, dy = end[0] - start[0], end[1] - start[1]
+            length_sq = dx * dx + dy * dy
+            length = math.sqrt(length_sq)
+            if length_sq <= 1e-12:
+                continue
+            seg_end = traveled + length
+            if lo is None or (seg_end >= lo and traveled <= hi):
+                ratio = max(0.0, min(1.0, ((x - start[0]) * dx + (y - start[1]) * dy) / length_sq))
+                px, py = start[0] + ratio * dx, start[1] + ratio * dy
+                distance = math.hypot(x - px, y - py)
+                if distance + 1e-6 < best[0]:
+                    best = (distance, traveled + ratio * length, math.atan2(dy, dx))
+            traveled = seg_end
+        return best
+
+    if progress_hint_m is not None:
+        best = _search(max(0.0, progress_hint_m - 0.6), progress_hint_m + search_window_m)
+        if best[0] < 1.2:
+            return best[1], best[2], best[0]
+    best = _search(None, None)
     return best[1], best[2], best[0]
 
 
@@ -64,6 +82,7 @@ def target_drive(
     target_offset_min_m: float = 0.0,
     lookahead_min_multiple_L: float = 1.5,
     lookahead_max_multiple_L: float = 3.5,
+    progress_hint_m: float | None = None,
 ) -> dict[str, float]:
     """Pure pursuit target; expired/unsafe intents always return zero speed."""
     if int(intent.get("valid_until_ns", -1)) < now_ns or not intent.get("behavior"):
@@ -74,7 +93,7 @@ def target_drive(
     waypoints = route["waypoints"]
     route_length = float(value_of(route["length_m"]))
     x, y, yaw = float(pose["x_m"]), float(pose["y_m"]), float(pose["yaw_rad"])
-    progress, route_yaw, _ = project_route(waypoints, x, y)
+    progress, route_yaw, _ = project_route(waypoints, x, y, progress_hint_m=progress_hint_m)
     side = intent.get("preferred_side", "none")
     maneuvering = behavior in {"AVOID_LEFT", "AVOID_RIGHT", "CAUTION"} and side in {"left", "right"}
     # Use a shorter pursuit horizon for a requested detour so the small RC
@@ -141,6 +160,7 @@ class PlannerIntentAdapter(Node):
         self.lookahead_max = float(value_of(self.decision["geometry"]["planner_intent"]["lookahead_max_multiple_L"]))
         self._pose = None
         self._pose_sim_time_ns = 0
+        self._progress_hint_m: float | None = None
         self._intent = None
         self._sim_time_ns = 0
         self.create_subscription(String, "/decision/evidence/odometry", self._on_odometry, qos_profile_sensor_data)
@@ -159,7 +179,9 @@ class PlannerIntentAdapter(Node):
             if record.get("valid") and record.get("freshness", {}).get("state") == "fresh":
                 self._pose = record["evidence"]["start_relative_pose"]
                 self._pose_sim_time_ns = int(record.get("sim_time_ns", 0))
-        except (json.JSONDecodeError, KeyError, TypeError):
+                if "route_progress_m" in record["evidence"]:
+                    self._progress_hint_m = float(record["evidence"]["route_progress_m"])
+        except (json.JSONDecodeError, KeyError, TypeError, ValueError):
             return
 
     def _on_intent(self, message: String) -> None:
@@ -183,6 +205,7 @@ class PlannerIntentAdapter(Node):
                 target_offset_min_m=self.configured_lateral_shift,
                 lookahead_min_multiple_L=self.lookahead_min,
                 lookahead_max_multiple_L=self.lookahead_max,
+                progress_hint_m=self._progress_hint_m,
             ))
             target["valid_until_ns"] = int(self._intent.get("valid_until_ns", now_ns))
             target["run_id"] = self._intent.get("run_id")

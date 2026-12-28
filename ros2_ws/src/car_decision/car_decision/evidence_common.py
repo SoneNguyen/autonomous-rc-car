@@ -102,31 +102,47 @@ def fault_active(scenario: dict[str, Any], component: str, sim_time_ns: int) -> 
 #         traversed += length
 #     return best_progress
 
-def route_progress(route: dict[str, Any], x_m: float, y_m: float) -> float:
+def route_progress(
+    route: dict[str, Any],
+    x_m: float,
+    y_m: float,
+    *,
+    progress_hint_m: float | None = None,
+    search_window_m: float = 2.2,
+) -> float:
     """Project a vehicle-relative pose onto a route polyline and return arc length."""
     points = route.get("waypoints", [])
     if len(points) < 2:
         return 0.0
     points_xy = [(float(value_of(p["x"])), float(value_of(p["y"]))) for p in points]
-    traversed = 0.0
-    best_distance = float("inf")
-    best_progress = 0.0
-    for start, end in zip(points_xy, points_xy[1:]):
-        dx, dy = end[0] - start[0], end[1] - start[1]
-        length_sq = dx * dx + dy * dy
-        length = math.sqrt(length_sq)
-        if length_sq <= 1e-12:
-            continue
-        ratio = max(0.0, min(1.0, ((x_m - start[0]) * dx + (y_m - start[1]) * dy) / length_sq))
-        projection = (start[0] + ratio * dx, start[1] + ratio * dy)
-        distance = math.hypot(x_m - projection[0], y_m - projection[1])
-        # Only replace best match if it is meaningfully closer (prevents closed-loop seam
-        # from snapping from 0.0 m straight to the end due to 1e-16 floating-point noise).
-        if distance + 1e-6 < best_distance:
-            best_distance = distance
-            best_progress = traversed + ratio * length
-        traversed += length
-    return best_progress
+
+    def _project(lo: float | None, hi: float | None) -> tuple[float, float]:
+        traversed = 0.0
+        best_distance = float("inf")
+        best_progress = 0.0
+        for start, end in zip(points_xy, points_xy[1:]):
+            dx, dy = end[0] - start[0], end[1] - start[1]
+            length_sq = dx * dx + dy * dy
+            length = math.sqrt(length_sq)
+            if length_sq <= 1e-12:
+                continue
+            seg_end = traversed + length
+            if lo is None or (seg_end >= lo and traversed <= hi):
+                ratio = max(0.0, min(1.0, ((x_m - start[0]) * dx + (y_m - start[1]) * dy) / length_sq))
+                projection = (start[0] + ratio * dx, start[1] + ratio * dy)
+                distance = math.hypot(x_m - projection[0], y_m - projection[1])
+                if distance + 1e-6 < best_distance:
+                    best_distance = distance
+                    best_progress = traversed + ratio * length
+            traversed = seg_end
+        return best_distance, best_progress
+
+    if progress_hint_m is not None:
+        dist, prog = _project(max(0.0, progress_hint_m - 0.6), progress_hint_m + search_window_m)
+        if dist < 1.2:
+            return prog
+    _, prog = _project(None, None)
+    return prog
 
 
 def lidar_payload(

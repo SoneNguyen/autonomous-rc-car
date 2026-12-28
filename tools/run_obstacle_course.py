@@ -209,6 +209,9 @@ def _scenario_launch_overrides(
     seed: int,
     run_id: str,
     run_dir: Path,
+    auto_plan: bool = True,
+    map_mode: str = "teacher",
+    random_start: bool = False,
 ) -> list[str]:
     scenario = yaml.safe_load(scenario_path.read_text(encoding="utf-8"))
     overrides = [
@@ -217,6 +220,9 @@ def _scenario_launch_overrides(
         f"scenario_config:={scenario_path}", f"decision_config:={decision_config_path}",
         f"headless:={'true' if headless else 'false'}", f"seed:={seed}", f"run_id:={run_id}",
         f"run_output_dir:={run_dir}",
+        f"auto_plan:={'true' if auto_plan else 'false'}",
+        f"map_mode:={map_mode}",
+        f"random_start:={'true' if random_start else 'false'}",
     ]
     return overrides
 
@@ -313,7 +319,8 @@ def _route_end_is_stable(run_dir: Path, route_length_m: float) -> bool:
 def _run_one(scenario_path: Path, decision_config_path: Path, *, repeat_index: int, seed: int, run_purpose: str,
              frozen_root: str, manifest_path: Path | None,
              wall_timeout_s: float, headless: bool,
-             ros_setup: Path, overlay_setup: Path) -> tuple[dict, dict]:
+             ros_setup: Path, overlay_setup: Path,
+             auto_plan: bool = True, map_mode: str = "teacher", random_start: bool = False) -> tuple[dict, dict]:
     scenario = yaml.safe_load(scenario_path.read_text(encoding="utf-8"))
     run_id = str(uuid.uuid4())
     run_dir = REPO / "artifacts/obstacle-course/runs" / run_id
@@ -323,6 +330,7 @@ def _run_one(scenario_path: Path, decision_config_path: Path, *, repeat_index: i
         *_scenario_launch_overrides(
             scenario_path, decision_config_path, run_purpose=run_purpose,
             headless=headless, seed=seed, run_id=run_id, run_dir=run_dir,
+            auto_plan=auto_plan, map_mode=map_mode, random_start=random_start,
         ),
     ]
     if frozen_root:
@@ -331,11 +339,16 @@ def _run_one(scenario_path: Path, decision_config_path: Path, *, repeat_index: i
         manifest_arg = manifest_path if manifest_path.is_absolute() else (REPO / manifest_path)
         launch_args.append(f"input_manifest:={manifest_arg}")
     cmd = _ros_launch_command(ros_setup, overlay_setup, launch_args)
+    planned_scenario_file = REPO / "artifacts/obstacle-course/config/planned_lane_circuit.yaml"
+    use_auto = auto_plan or map_mode == "random" or random_start
+    if use_auto and planned_scenario_file.is_file():
+        planned_scenario_file.unlink()
     process = subprocess.Popen(cmd, cwd=REPO, start_new_session=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     timed_out = False
     route_completed = False
     descendants: set[int] = set()
     route_length = float(scenario["route"]["length_m"].get("value", scenario["route"]["length_m"]))
+    loaded_planned_length = False
     deadline = time.monotonic() + wall_timeout_s
     try:
         output = ""
@@ -345,11 +358,19 @@ def _run_one(scenario_path: Path, decision_config_path: Path, *, repeat_index: i
             if remaining <= 0:
                 timed_out = True
                 break
+            if use_auto and not loaded_planned_length and planned_scenario_file.is_file():
+                try:
+                    planned_doc = yaml.safe_load(planned_scenario_file.read_text(encoding="utf-8"))
+                    if isinstance(planned_doc, dict) and "route" in planned_doc:
+                        route_length = float(planned_doc["route"]["length_m"]["value"])
+                        loaded_planned_length = True
+                except (OSError, KeyError, TypeError, ValueError, yaml.YAMLError):
+                    pass
             try:
                 output, _ = process.communicate(timeout=min(0.5, remaining))
                 break
             except subprocess.TimeoutExpired:
-                if _route_end_is_stable(run_dir, route_length):
+                if (not use_auto or loaded_planned_length) and _route_end_is_stable(run_dir, route_length):
                     route_completed = True
                     break
         try:
@@ -405,7 +426,10 @@ def _run_one(scenario_path: Path, decision_config_path: Path, *, repeat_index: i
     )
     return report, {"run_dir": run_dir, "scenario": scenario, "scenario_path": scenario_path,
                     "profile_path": profile_path, "world_path": world_path, "timed_out": timed_out,
-                    "route_completed": route_completed}
+                    "route_completed": route_completed, "route_length_m": route_length,
+                    "max_progress_m": max((float(r.get("evidence", {}).get("route_progress_m", 0.0)) for r in odometry), default=0.0),
+                    "crosswalk_frames": sum(1 for r in evidence["camera"] if r.get("valid") and r.get("evidence", {}).get("crosswalk", {}).get("detected")),
+                    "crosswalk_events": [e.get("rule_id") for e in events if str(e.get("rule_id", "")).startswith("CROSSWALK_")]}
 
 
 def _write_report(scenario, repeats, mode, run_purpose, frozen_root, identity, report_dir):
@@ -448,7 +472,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--wall-timeout-s", type=float, default=450.0)
     parser.add_argument("--headless", action=argparse.BooleanOptionalAction, default=False,
                         help="Run the simulation and record logs without a Gazebo window.")
+    parser.add_argument("--auto-plan", action=argparse.BooleanOptionalAction, default=True,
+                        help="Scan map, auto-detect crosswalks & waypoints, and auto-generate final destination.")
+    parser.add_argument("--map-mode", choices=["teacher", "random"], default="teacher",
+                        help="Use teacher's BFMC map (default) or generate a random track.")
+    parser.add_argument("--random-map", action="store_true",
+                        help="Shortcut for --map-mode random.")
+    parser.add_argument("--random-start", action="store_true",
+                        help="Spawn the car at a random valid lane pose on the scanned map.")
+    parser.add_argument("--seed", type=int,
+                        help="Override the base seed used for random map, start point, and auto goal.")
     args = parser.parse_args(argv)
+    if args.random_map:
+        args.map_mode = "random"
     purpose = args.run_purpose
     if args.repeats < 1 or args.wall_timeout_s <= 0:
         parser.error("repeats and wall timeout must be positive")
@@ -485,8 +521,9 @@ def main(argv: list[str] | None = None) -> int:
     scenario = yaml.safe_load(scenario_path.read_text(encoding="utf-8"))
     repeat_reports = []
     last_details = None
+    base_seed = int(args.seed) if args.seed is not None else int(scenario["seed"])
     for repeat_index in range(1, args.repeats + 1):
-        seed = seed_for_repeat(int(scenario["seed"]), repeat_index)
+        seed = seed_for_repeat(base_seed, repeat_index)
         if args.manifest:
             check = verify_manifest(args.manifest)
             if not check["valid"] or check["root_sha256"] != frozen_root:
@@ -498,11 +535,18 @@ def main(argv: list[str] | None = None) -> int:
             manifest_path=args.manifest,
             wall_timeout_s=args.wall_timeout_s, headless=args.headless,
             ros_setup=ros_setup, overlay_setup=overlay_setup,
+            auto_plan=args.auto_plan, map_mode=args.map_mode, random_start=args.random_start,
         )
         repeat_reports.append(repeat)
         last_details = details
         print(json.dumps({"scenario_id": scenario["scenario_id"], "repeat": repeat_index, "seed": seed,
-                          "status": repeat["status"], "observed_behavior_sequence": repeat["observed_behavior_sequence"],
+                          "map_mode": args.map_mode, "random_start": args.random_start, "auto_plan": args.auto_plan,
+                          "status": repeat["status"], "route_completed": details["route_completed"],
+                          "route_progress_m": round(details["max_progress_m"], 2),
+                          "route_length_m": round(details["route_length_m"], 2),
+                          "crosswalk_frames": details["crosswalk_frames"],
+                          "crosswalk_events": details["crosswalk_events"],
+                          "observed_behavior_sequence": repeat["observed_behavior_sequence"],
                           "actual_trigger_components": repeat["actual_trigger_components"],
                           "contact_outcome": repeat["contact_outcome"]}, sort_keys=True), flush=True)
     report_dir = REPO / "artifacts/obstacle-course/runs" / str(uuid.uuid4())

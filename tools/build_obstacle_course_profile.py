@@ -11,7 +11,7 @@ import sys
 
 import yaml
 
-from generate_obstacle_course_world import SCENARIO, WorldGenerationError, load_tracked_scenario
+from generate_obstacle_course_world import SCENARIO, WorldGenerationError, load_runtime_scenario
 
 REPO = Path(__file__).resolve().parents[1]
 CONFIG = Path("ros2_ws/src/car_bringup/config/obstacle_course")
@@ -29,7 +29,7 @@ def build_profile(
     decision_source = decision_config_path or CONFIG / "development/decision.yaml"
     if not decision_source.is_absolute():
         decision_source = REPO / decision_source
-    scenario = load_tracked_scenario(scenario_source)
+    scenario = load_runtime_scenario(scenario_source)
     if run_purpose is not None:
         if run_purpose not in {"diagnostic", "development", "demonstration"}:
             raise ValueError("run-purpose must be diagnostic, development, or demonstration")
@@ -78,7 +78,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--run-purpose", choices=["development"])
     args = parser.parse_args(argv)
     if args.output is None:
-        scenario = load_tracked_scenario(args.scenario_config)
+        scenario = load_runtime_scenario(args.scenario_config)
         args.output = Path("artifacts/obstacle-course/config") / f"{scenario['scenario_id']}.json"
     try:
         result = build_profile(
