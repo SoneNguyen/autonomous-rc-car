@@ -312,7 +312,7 @@ presets:
           source: Design placeholder for the RC prototype; replace with a linked physical
             measurement or manufacturer specification before hardware claims.
         horizontal_fov_rad:
-          value: 1.2217304764
+          value: 1.745329252
           unit: rad
           status: placeholder
           source: Design placeholder for the RC prototype; replace with a linked physical

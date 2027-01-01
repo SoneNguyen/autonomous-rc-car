@@ -178,7 +178,7 @@
         <update_rate>15</update_rate>
         <visualize>false</visualize>
         <camera>
-          <horizontal_fov>1.2217304764</horizontal_fov>
+          <horizontal_fov>1.745329252</horizontal_fov>
           <image>
             <width>640</width>
             <height>480</height>
@@ -201,7 +201,7 @@
         <visualize>false</visualize>
         <camera>
           <segmentation_type>instance</segmentation_type>
-          <horizontal_fov>1.2217304764</horizontal_fov>
+          <horizontal_fov>1.745329252</horizontal_fov>
           <image>
             <width>640</width>
             <height>480</height>

@@ -42,8 +42,23 @@ class CameraEvidenceNode(EvidenceNode):
 
     def _empty_payload(self):
         if self._lane_model is not None:
-            return {"classifier": "lane_forest", "objects": [],
-                    "lane": {"shape": "unknown", "marking": "unknown"}}
+            return {
+                "classifier": "lane_forest",
+                "objects": [],
+                "lane": {
+                    "shape": "unknown",
+                    "marking": "unknown",
+                    "detected": False,
+                    "midpoint_x_px": 79.5,
+                    "midpoint_offset_norm": 0.0,
+                    "heading_error_rad": 0.0,
+                    "confidence": 0.0,
+                    "left_x_px": None,
+                    "right_x_px": None,
+                    "crosswalk_detected": False,
+                    "horizontal_line_detected": False,
+                },
+            }
         return {"classifier": "hsv", "objects": []}
 
     def _on_image(self, message: Image) -> None:
@@ -58,8 +73,8 @@ class CameraEvidenceNode(EvidenceNode):
             payload = self._empty_payload()
             if self._lane_model is not None:
                 # On the lane circuit, colorful facades match the obstacle
-                # course's red/orange/blue masks. Only classify the road.
-                payload["lane"] = self._lane_model.classify(image)
+                # course's red/orange/blue masks. Only classify and track the road.
+                payload["lane"] = self._lane_model.analyze(image)
             else:
                 payload["objects"] = classify_hsv_image(image, self.decision, self._horizontal_fov)
             self._publish_preview(message, image, payload.get("lane"))
@@ -84,11 +99,25 @@ class CameraEvidenceNode(EvidenceNode):
         target_height = max(1, round(height * target_width / max(1, width)))
         preview = cv2.resize(image_bgr, (target_width, target_height), interpolation=cv2.INTER_AREA)
         if lane:
-            caption = f"{lane['shape'].upper()} / {lane['marking'].upper()}"
-            width = cv2.getTextSize(caption, cv2.FONT_HERSHEY_SIMPLEX, 0.53, 1)[0][0]
-            cv2.rectangle(preview, (6, 6), (width + 19, 33), (30, 30, 30), -1)
+            suffix = " [CW]" if lane.get("crosswalk_detected") else ""
+            caption = f"{lane['shape'].upper()} / {lane['marking'].upper()}{suffix}"
+            text_w = cv2.getTextSize(caption, cv2.FONT_HERSHEY_SIMPLEX, 0.48, 1)[0][0]
+            cv2.rectangle(preview, (6, 6), (text_w + 19, 33), (30, 30, 30), -1)
             cv2.putText(preview, caption, (12, 25), cv2.FONT_HERSHEY_SIMPLEX,
-                        0.53, (255, 255, 255), 1, cv2.LINE_AA)
+                        0.48, (255, 255, 255), 1, cv2.LINE_AA)
+            if lane.get("detected"):
+                scale_x = target_width / 160.0
+                look_y = int(round(target_height * (94.5 / 120.0)))
+                cx = int(round(target_width / 2.0))
+                mx = int(round(float(lane["midpoint_x_px"]) * scale_x))
+                cv2.line(preview, (cx, look_y - 8), (cx, look_y + 8), (180, 180, 180), 1)
+                cv2.circle(preview, (mx, look_y), 5, (0, 255, 0), -1)
+                if lane.get("left_x_px") is not None:
+                    lx = int(round(float(lane["left_x_px"]) * scale_x))
+                    cv2.circle(preview, (lx, look_y), 4, (255, 200, 0), -1)
+                if lane.get("right_x_px") is not None:
+                    rx = int(round(float(lane["right_x_px"]) * scale_x))
+                    cv2.circle(preview, (rx, look_y), 4, (0, 200, 255), -1)
         ok, encoded = cv2.imencode(".jpg", preview, [cv2.IMWRITE_JPEG_QUALITY, 50])
         if not ok:
             return
